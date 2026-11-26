@@ -347,3 +347,23 @@ test('microphone: shareMedia adds the tracks and renegotiates through the sessio
   stop() // already gone: ignored, not thrown (the fake peer throws for an unknown sender)
   assert.deepEqual(pc.senders, [])
 })
+
+test('late attach and remount retain the active video stream', async () => {
+  reset()
+  const t = new WebRTCTransport()
+  const si = sessionInfo()
+  await t.connect(si.s)
+  si.receive('signal/provide', { sdp: OFFER })
+  await settle()
+  const stream = { id: 'early-stream' }
+  FakePeer.all[0].ontrack!({ track: { kind: 'video' }, streams: [stream], receiver: {} })
+
+  const container = new FakeElement('div')
+  const detach = t.attach(container as any)
+  assert.equal(container.children[0].srcObject, stream, 'late attach receives the buffered stream')
+
+  detach()
+  t.attach(container as any)
+  assert.equal(container.children[0].srcObject, stream, 'remount retains the active stream')
+  t.close()
+})

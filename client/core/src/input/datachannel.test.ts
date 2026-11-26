@@ -73,3 +73,17 @@ test('receive: cursor position and image frames reach the callbacks', () => {
   assert.match(img.uri, /^blob:/)
   assert.equal(got.length, 2)
 })
+
+test('receive: truncated or non-ArrayBuffer frames are safely ignored without throwing', () => {
+  const input = new DataChannelInput()
+  const got: unknown[] = []
+  input.onCursorPosition = (p) => got.push(p)
+  input.onCursorImage = (img) => got.push(img)
+  const dc = new FakeChannel()
+  input.bind(dc as any)
+  dc.onmessage!({ data: 'not-binary' as any })
+  dc.onmessage!({ data: new Uint8Array([]).buffer })
+  dc.onmessage!({ data: new Uint8Array([1, 0, 2]).buffer }) // truncated CURSOR_POSITION
+  dc.onmessage!({ data: new Uint8Array([2, 0, 4, 0, 1]).buffer }) // truncated CURSOR_IMAGE
+  assert.deepEqual(got, [])
+})

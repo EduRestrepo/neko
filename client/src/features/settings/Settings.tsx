@@ -53,7 +53,7 @@ export function Settings() {
           checked={checked}
           onChange={(e) => onChange(e.target.checked)}
         />
-        <span className="absolute inset-0 cursor-pointer rounded-[34px] bg-background-tertiary transition-all duration-200 peer-checked:bg-style-primary" />
+        <span className="absolute inset-0 cursor-pointer rounded-[34px] bg-background-tertiary transition-all duration-200 peer-checked:bg-style-primary peer-focus-visible:outline-2 peer-focus-visible:outline-style-primary" />
         <span className="absolute bottom-[3px] left-[3px] h-[18px] w-[18px] cursor-pointer rounded-full bg-white shadow-[0_2px_4px_rgba(0,0,0,0.3)] transition-all duration-300 peer-checked:translate-x-[18px]" />
       </label>
     </li>
@@ -71,6 +71,7 @@ export function Settings() {
           <label className="max-w-[120px] whitespace-nowrap">
             <input
               type="range"
+              aria-label={t('setting.scroll')}
               className="slider inline-block h-6 max-w-[120px]"
               min="-5"
               max="5"
@@ -90,6 +91,7 @@ export function Settings() {
           <span className={label}>{t('setting.keyboard_layout')}</span>
           <label className="max-w-[120px] text-right">
             <select
+              aria-label={t('setting.keyboard_layout')}
               className={cn(
                 field,
                 'w-full max-w-full cursor-pointer appearance-none pr-[5px] pl-2.5 text-right text-[12px] hover:border-background-secondary [&_option]:bg-background-tertiary [&_option]:font-normal [&_option]:text-text-normal',
@@ -124,7 +126,7 @@ export function Settings() {
               {!broadcast.active ? (
                 <Button
                   className="h-7.5 shrink px-2.5 py-0"
-                  aria-label={t('setting.broadcast_title')}
+                  aria-label={`${t('setting.broadcast_title')}: start`}
                   onClick={() => actions.broadcastStart(url)}
                 >
                   <PlayIcon className="size-3.5" />
@@ -132,7 +134,7 @@ export function Settings() {
               ) : (
                 <Button
                   className="h-7.5 shrink bg-[#a62626] px-2.5 py-0"
-                  aria-label={t('setting.broadcast_title')}
+                  aria-label={`${t('setting.broadcast_title')}: stop`}
                   onClick={actions.broadcastStop}
                 >
                   <SquareIcon className="size-3.5" />
@@ -140,6 +142,7 @@ export function Settings() {
               )}
             </div>
             <input
+              aria-label={t('setting.broadcast_title')}
               className={cn(
                 field,
                 'px-2.5 text-left select-auto selection:bg-text-normal placeholder:text-[#757575] disabled:bg-transparent',

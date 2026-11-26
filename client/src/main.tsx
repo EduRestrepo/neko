@@ -16,15 +16,17 @@ import { ErrorBoundary } from './app/ErrorBoundary'
 const ready = initI18n(plugins.map((p) => p.ns))
 const neko = createNekoApp()
 initPlugins(neko)
-ready.then(() => {
-  neko.client.setUrl(location.href)
-  createRoot(document.getElementById('root')!).render(
-    <StrictMode>
-      <ErrorBoundary>
-        <NekoProvider neko={neko}>
-          <App />
-        </NekoProvider>
-      </ErrorBoundary>
-    </StrictMode>,
-  )
-})
+ready
+  .catch((err) => console.error('[neko] i18n initialization failed', err))
+  .finally(() => {
+    neko.client.setUrl(location.href)
+    createRoot(document.getElementById('root')!).render(
+      <StrictMode>
+        <ErrorBoundary>
+          <NekoProvider neko={neko}>
+            <App />
+          </NekoProvider>
+        </ErrorBoundary>
+      </StrictMode>,
+    )
+  })

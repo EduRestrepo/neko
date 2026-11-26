@@ -27,7 +27,13 @@ export function Avatar({ seed, avatar, size }: { seed: string; avatar?: string; 
       style={{ width: size, height: size, lineHeight: size + 'px', fontSize: size / 2, backgroundColor: bg }}
     >
       {url && !failed ? (
-        <img src={url} alt={seed} className="block h-full w-full object-cover" onError={() => setFailed(true)} />
+        <img
+          src={url}
+          alt={seed}
+          referrerPolicy="no-referrer"
+          className="block h-full w-full object-cover"
+          onError={() => setFailed(true)}
+        />
       ) : (
         seed.substring(0, 2).toUpperCase()
       )}

@@ -3,7 +3,8 @@
 import { test, vi } from 'vitest'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import i18next from 'i18next'
 import type { LocaleFiles } from './index.ts'
 
@@ -99,7 +100,9 @@ test('detectLang: exact code, then its base, else en', () => {
   assert.equal(detect('sk'), 'sk')
   assert.equal(detect('EN-us'), 'en')
   assert.equal(detect('pt-BR'), 'en')
-  assert.equal(detect('zh-CN'), 'en') // the Chinese locales are coded cn/tw, not zh
+  assert.equal(detect('zh-CN'), 'cn')
+  assert.equal(detect('zh-TW'), 'tw')
+  assert.equal(detect('zh-HK'), 'tw')
 })
 
 test('loader: reads exactly <lang>/<ns> from the glob map, nothing of the other languages', async () => {
@@ -167,18 +170,19 @@ test('every key the sources use exists in en: literal keys and tab labels, the p
     assert.ok(ns in en, `${where}: namespace of '${key}'`)
     assert.ok(prefix ? Object.keys(en[ns]).some((x) => x.startsWith(k)) : k in en[ns], `${where}: '${key}'`)
   }
+  const srcRoot = fileURLToPath(new URL('../', import.meta.url))
   const walk = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
       e.isDirectory()
         ? walk(join(dir, e.name))
-        : /\.tsx?$/.test(e.name) && !e.name.endsWith('.test.ts')
+        : /\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)
           ? [join(dir, e.name)]
           : [],
     )
   let n = 0
-  for (const file of walk(new URL('../', import.meta.url).pathname)) {
+  for (const file of walk(srcRoot)) {
     const src = readFileSync(file, 'utf8')
-    const where = file.slice(file.indexOf('/src/') + 5)
+    const where = relative(srcRoot, file).replace(/\\/g, '/')
     // t('key'), t(cond ? 'a' : 'b', ...): every quoted key up to the closing parenthesis, templates aside
     for (const [, args] of src.matchAll(/\bt\(([^)]*)\)/g))
       for (const [, key] of args.replace(/`[^`]*`/g, '').matchAll(/'([\w:.]+)'/g)) (has(key, where), n++)

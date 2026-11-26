@@ -8,9 +8,9 @@ import type { NekoApp } from '@/state/app'
 import { useNeko } from '@/state/provider'
 import { Avatar } from '@/components/Avatar'
 
-// keyboard equivalent of right-click: the Menu key or Shift+F10 on a focused member
+// keyboard equivalent of right-click: Enter, Space, Menu key or Shift+F10 on a focused member
 const menuKey = ({ client, app }: NekoApp, e: React.KeyboardEvent, id: string) => {
-  if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+  if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
   e.preventDefault()
   e.stopPropagation()
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
@@ -58,6 +58,7 @@ export function Members() {
             .map((m, i) => (
               <li key={m.id} className={cn('inline-block', i === 0 && others)} title={m.profile.name}>
                 <div
+                  role="button"
                   className={member}
                   data-testid="member"
                   data-host={m.id === hostId || undefined}

@@ -13,7 +13,7 @@ import { Popover, PopoverTrigger } from '@/components/ui/popover'
 import { chat } from './store'
 import { sendChat } from './actions'
 import { loadEmoji } from './emoji'
-import { Markdown } from './Markdown'
+import { Markdown } from './Markdown.tsx'
 import { EmojiPicker } from './EmojiPicker'
 
 const time = (d: Date) =>
@@ -43,13 +43,13 @@ export function Chat() {
   const input = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => loadEmoji(store), [store])
-  const last = lines[lines.length - 1]?.seq
-  useLayoutEffect(() => {
-    history.current!.scrollTop = history.current!.scrollHeight
-  }, [last])
   // an image (chat_images, a custom emoji) has no height until it loads: one that loads while the
   // history is scrolled to the end keeps it there. load does not bubble, so it is caught on the way down
   const atEnd = useRef(true)
+  const last = lines[lines.length - 1]?.seq
+  useLayoutEffect(() => {
+    if (atEnd.current && history.current) history.current.scrollTop = history.current.scrollHeight
+  }, [last])
   useEffect(() => {
     const el = history.current!
     const onScroll = () => (atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 5)
@@ -91,6 +91,8 @@ export function Chat() {
   return (
     <div className="flex max-h-full max-w-full flex-1 flex-col overflow-x-hidden" data-testid="chat">
       <ul
+        role="log"
+        aria-live="polite"
         className="max-w-full flex-1 overflow-x-hidden overflow-y-scroll selection:bg-text-link [scrollbar-color:var(--color-background-tertiary)_transparent] [scrollbar-width:thin]"
         ref={history}
       >
@@ -140,6 +142,7 @@ export function Chat() {
             <textarea
               ref={input}
               className="m-[5px] flex-1 resize-none border-0 bg-transparent text-text-normal caret-text-normal outline-hidden selection:bg-text-link placeholder:text-text-muted [scrollbar-color:var(--color-background-tertiary)_transparent] [scrollbar-width:thin]"
+              aria-label={t('chat:send_a_message')}
               data-testid="chat-input"
               placeholder={t('chat:send_a_message')}
               maxLength={MAX_MESSAGE}

@@ -13,7 +13,10 @@ export function useFullscreen(target: RefObject<HTMLElement | null>) {
       fs ? kb?.lock?.().catch(() => {}) : kb?.unlock?.()
     }
     document.addEventListener('fullscreenchange', onFs)
-    return () => document.removeEventListener('fullscreenchange', onFs)
+    return () => {
+      document.removeEventListener('fullscreenchange', onFs)
+      ;(navigator as any).keyboard?.unlock?.()
+    }
   }, [])
   const request = () => {
     // iOS only allows fullscreen on the video element itself

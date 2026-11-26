@@ -10,6 +10,10 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error?: 
     return { error }
   }
 
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error('[neko] UI render error', error, info.componentStack)
+  }
+
   render() {
     if (!this.state.error) return this.props.children
     return (

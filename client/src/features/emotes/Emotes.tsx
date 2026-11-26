@@ -16,7 +16,10 @@ export function Emotes() {
   const muted = useStore(client.store, selectMuted)
   const [recent, setRecent] = useState<string[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem('emote_recent') || '[]')
+      const parsed: unknown = JSON.parse(localStorage.getItem('emote_recent') || '[]')
+      return Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string' && EMOTES.includes(x as (typeof EMOTES)[number]))
+        : []
     } catch {
       return []
     }

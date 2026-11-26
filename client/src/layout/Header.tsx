@@ -80,14 +80,15 @@ export function Header() {
   )
 }
 
-// the side panel's toggle, with a badge when the unread count changed while the panel was closed
+// the side panel's toggle, with a badge when the unread count increased while the panel was closed
 function Toggle({ side, unread }: { side: boolean; unread: number }) {
   const app = useApp()
   const [read, setRead] = useState(unread)
+  const effectiveRead = unread < read ? unread : read
   return (
-    <li className="mr-2.5 inline-block">
-      {!side && read !== unread && (
-        <span className="pointer-events-none absolute h-5 w-5 animate-badge rounded-full bg-[red] text-center text-[1.25em] leading-5 font-bold">
+    <li className="relative mr-2.5 inline-block">
+      {!side && unread > effectiveRead && (
+        <span className="pointer-events-none absolute -top-1 -right-1 h-5 w-5 animate-badge rounded-full bg-[red] text-center text-[1.25em] leading-5 font-bold">
           &bull;
         </span>
       )}

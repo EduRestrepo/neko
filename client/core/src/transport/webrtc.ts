@@ -10,6 +10,7 @@ const RECONNECT_BACKOFF_MS = 1500
 // is off), so the room is shown without video instead of a spinner for ever; a dead socket is the
 // client's stale check's business
 const OFFER_TIMEOUT_MS = 8_000
+const DISCONNECT_TIMEOUT_MS = 6_000
 
 export class WebRTCTransport implements StreamTransport {
   readonly kind = 'webrtc' as const
@@ -26,14 +27,18 @@ export class WebRTCTransport implements StreamTransport {
     video: { playable: false, playing: false, volume: 1, muted: false, mutedByAutoplay: false },
   }
   private video: HTMLVideoElement | null = null
+  private stream: MediaStream | null = null
+  private autoplayAbort: AbortController | null = null
   private session: SessionInfo | null = null
   private unsubs: (() => void)[] = []
   private pc: RTCPeerConnection | null = null
   // the server trickles its candidates before signal/provide; hold them until the offer is applied
   private candidates: RTCIceCandidateInit[] = []
+  private pendingNegotiation = false
   private failures = 0
   private retryTimer = 0
   private offerTimer = 0
+  private disconnectTimer = 0
 
   constructor() {
     this.input.onCursorPosition = (p) => this.events.emit('cursor.position', p)
@@ -83,6 +88,8 @@ export class WebRTCTransport implements StreamTransport {
     this.unsubscribe()
     this.session = null
     this.closePeer()
+    this.clearAutoplayUnlock()
+    this.stream = null
     this.failures = 0
     if (this.video) {
       this.video.pause()
@@ -90,6 +97,11 @@ export class WebRTCTransport implements StreamTransport {
     }
     this.state.video.playable = false
     this.setStatus('disconnected')
+  }
+
+  private clearAutoplayUnlock() {
+    this.autoplayAbort?.abort()
+    this.autoplayAbort = null
   }
 
   private unsubscribe() {
@@ -109,10 +121,29 @@ export class WebRTCTransport implements StreamTransport {
   private closePeer() {
     clearTimeout(this.retryTimer)
     clearTimeout(this.offerTimer)
+    clearTimeout(this.disconnectTimer)
+    this.pendingNegotiation = false
     this.pc?.close()
     this.pc = null
     this.input.bind(null)
     this.events.emit('cursor.position', null)
+  }
+
+  private async negotiate(pc: RTCPeerConnection) {
+    if (this.pc !== pc || !pc.remoteDescription) return
+    if (pc.signalingState !== 'stable') {
+      this.pendingNegotiation = true
+      return
+    }
+    this.pendingNegotiation = false
+    try {
+      await pc.setLocalDescription(await pc.createOffer())
+      if (this.pc === pc && pc.localDescription) {
+        this.session?.send('signal/offer', { sdp: pc.localDescription.sdp })
+      }
+    } catch (err) {
+      console.error('[neko] webrtc negotiation failed', err)
+    }
   }
 
   private async onProvide({ sdp, iceservers }: { sdp: string; iceservers?: RTCIceServer[] }) {
@@ -122,12 +153,13 @@ export class WebRTCTransport implements StreamTransport {
     pc.ontrack = (e) => this.onTrack(e)
     pc.ondatachannel = (e) => this.input.bind(e.channel)
     pc.onconnectionstatechange = () => this.pc === pc && this.onPeerState(pc.connectionState)
-    // only fires after a local addTrack (microphone), the server offers everything else
-    pc.onnegotiationneeded = async () => {
-      if (pc.signalingState !== 'stable' || !pc.remoteDescription) return
-      await pc.setLocalDescription(await pc.createOffer())
-      this.session?.send('signal/offer', { sdp: pc.localDescription!.sdp })
+    pc.onsignalingstatechange = () => {
+      if (this.pc === pc && pc.signalingState === 'stable' && this.pendingNegotiation) {
+        void this.negotiate(pc)
+      }
     }
+    // only fires after a local addTrack (microphone), the server offers everything else
+    pc.onnegotiationneeded = () => this.negotiate(pc)
     await this.onOffer(sdp)
   }
 
@@ -148,11 +180,17 @@ export class WebRTCTransport implements StreamTransport {
 
   private onPeerState(s: RTCPeerConnectionState) {
     if (s === 'connected') {
+      clearTimeout(this.disconnectTimer)
       this.failures = 0
       this.setStatus('connected')
     } else if (s === 'disconnected') {
       this.setStatus('connecting') // ICE may still recover
+      clearTimeout(this.disconnectTimer)
+      this.disconnectTimer = window.setTimeout(() => {
+        if (this.pc?.connectionState === 'disconnected') this.onPeerState('failed')
+      }, DISCONNECT_TIMEOUT_MS)
     } else if (s === 'failed') {
+      clearTimeout(this.disconnectTimer)
       this.setStatus('connecting')
       this.closePeer()
       // no media route (firewall, NAT1TO1, missing TURN): retry with backoff, then give up
@@ -167,8 +205,15 @@ export class WebRTCTransport implements StreamTransport {
   private onTrack({ track, streams, receiver }: RTCTrackEvent) {
     // ask the browser for the smallest jitter buffer: interactive desktop, not a movie
     if ('jitterBufferTarget' in receiver) (receiver as any).jitterBufferTarget = 0
-    if (track.kind !== 'video' || !this.video) return
-    this.video.srcObject = streams[0]
+    if (track.kind !== 'video') return
+    const nextStream = streams[0] ?? this.stream ?? (typeof MediaStream !== 'undefined' ? new MediaStream() : null)
+    if (!nextStream) return
+    if (!streams[0] && typeof nextStream.addTrack === 'function') {
+      if (!nextStream.getTracks().includes(track)) nextStream.addTrack(track)
+    }
+    this.stream = nextStream
+    if (!this.video) return
+    if (this.video.srcObject !== nextStream) this.video.srcObject = nextStream
     // a replaced peer keeps playing; starting (autoplay, after a socket loss) is the client's call
     if (this.state.video.playing) this.play().catch(() => {})
   }
@@ -207,8 +252,13 @@ export class WebRTCTransport implements StreamTransport {
     v.muted = video.muted
     v.volume = video.volume
     container.append(video)
+    if (this.stream) {
+      video.srcObject = this.stream
+      if (v.playing) this.play().catch(() => {})
+    }
     this.emitState()
     return () => {
+      this.clearAutoplayUnlock()
       video.remove()
       if (this.video === video) this.video = null
     }
@@ -225,8 +275,9 @@ export class WebRTCTransport implements StreamTransport {
   }
 
   setMuted(on: boolean) {
+    this.clearAutoplayUnlock()
     if (this.video) this.video.muted = on
-    if (!on) {
+    if (this.state.video.mutedByAutoplay) {
       this.state.video.mutedByAutoplay = false
       this.emitState()
     }
@@ -245,7 +296,15 @@ export class WebRTCTransport implements StreamTransport {
       this.state.video.mutedByAutoplay = true
       this.emitState()
       await video.play()
-      document.addEventListener('click', () => this.setMuted(false), { once: true })
+      this.clearAutoplayUnlock()
+      const ac = (this.autoplayAbort = new AbortController())
+      document.addEventListener(
+        'click',
+        () => {
+          if (this.state.video.mutedByAutoplay) this.setMuted(false)
+        },
+        { once: true, signal: ac.signal },
+      )
     }
   }
 

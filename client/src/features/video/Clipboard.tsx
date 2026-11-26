@@ -11,6 +11,7 @@ export function Clipboard() {
   const [text, setText] = useState(remote)
   useEffect(() => setText(remote), [remote]) // follows what is copied on the remote while open
   const timer = useRef(0)
+  useEffect(() => () => clearTimeout(timer.current), [])
   return (
     <PopoverContent
       side="left"

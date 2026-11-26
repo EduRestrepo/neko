@@ -13,10 +13,21 @@ import logo from '@/assets/images/logo.svg'
 const input =
   'my-[5px] rounded-[5px] border-0 bg-background-tertiary px-2 py-1.5 leading-5 text-text-normal selection:bg-text-link placeholder:text-[#757575]'
 
+function safeOAuthUrl(raw?: string): string | null {
+  if (!raw) return null
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw
+  try {
+    const u = new URL(raw, location.origin)
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.toString()
+  } catch {}
+  return null
+}
+
 const params = new URL(location.href).searchParams
 // ?pwd= invite (e.g. neko-rooms links): used for the first login attempt only, like the legacy
 // client; after that the form asks for a password, so a stale invite is not a dead end
 let invite = params.get('pwd')
+let autoLoginStarted = false
 const loginOnce = (neko: NekoApp, user: string, password: string) =>
   actions(neko)
     .login(user, password)
@@ -44,9 +55,10 @@ export function Connect() {
   const [, settled] = useReducer((n: number) => n + 1, 0)
 
   useEffect(() => {
+    let active = true
     client.api
       .req<typeof oauth>('GET', '/oauth/config')
-      .then(setOauth)
+      .then((cfg) => active && setOauth(cfg))
       .catch(() => {})
     // ?usr=&pwd= (e.g. neko-rooms links) log in straight away, then leave the URL
     if (invite !== null || params.has('usr') || params.has('token')) {
@@ -56,7 +68,13 @@ export function Connect() {
     }
     // always, even if a saved session is being resumed at the same time: the link wins
     // (login() drops the resumed websocket), and this must not depend on which answer is first
-    if (invite && params.get('usr')) loginOnce(neko, params.get('usr')!, invite).finally(settled)
+    if (!autoLoginStarted && invite && params.get('usr')) {
+      autoLoginStarted = true
+      loginOnce(neko, params.get('usr')!, invite).finally(settled)
+    }
+    return () => {
+      active = false
+    }
   }, [neko, client])
 
   const login = (e: SyntheticEvent) => {
@@ -101,6 +119,8 @@ export function Connect() {
               <input
                 className={input}
                 type="text"
+                aria-label={t('connect.displayname')}
+                autoComplete="username"
                 placeholder={t('connect.displayname')}
                 value={displayname}
                 onChange={(e) => setDisplayname(e.target.value)}
@@ -111,6 +131,8 @@ export function Connect() {
               <input
                 className={input}
                 type="password"
+                aria-label={t('connect.password')}
+                autoComplete="current-password"
                 placeholder={t('connect.password')}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -126,7 +148,10 @@ export function Connect() {
                 variant="outline"
                 className="my-[5px]"
                 type="button"
-                onClick={() => oauth.login_url && location.assign(oauth.login_url)}
+                onClick={() => {
+                  const target = safeOAuthUrl(oauth.login_url)
+                  if (target) location.assign(target)
+                }}
               >
                 {oauth.name || 'OAuth'} Login
               </Button>

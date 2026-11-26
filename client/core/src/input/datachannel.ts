@@ -26,24 +26,38 @@ type Field = [bytes: number, value: number]
 
 export class DataChannelInput implements InputChannel {
   private dc: RTCDataChannel | null = null
+  private lastCursorUri: string | null = null
 
   onCursorPosition?: (pos: { x: number; y: number }) => void
   onCursorImage?: (image: CursorImage) => void
+
+  private revokeCursorUri() {
+    if (this.lastCursorUri) {
+      URL.revokeObjectURL(this.lastCursorUri)
+      this.lastCursorUri = null
+    }
+  }
 
   // the channel the server opened on the peer connection; null once the peer is gone
   bind(dc: RTCDataChannel | null) {
     if (!dc) {
       this.dc = null
+      this.revokeCursorUri()
       return
     }
     dc.binaryType = 'arraybuffer'
     dc.onmessage = (e) => {
+      if (!(e.data instanceof ArrayBuffer) || e.data.byteLength < 1) return
       const v = new DataView(e.data)
       const op = v.getUint8(0)
       if (op === OP.CURSOR_POSITION) {
+        if (e.data.byteLength < 7) return
         this.onCursorPosition?.({ x: v.getUint16(3), y: v.getUint16(5) })
       } else if (op === OP.CURSOR_IMAGE) {
+        if (e.data.byteLength < 11) return
+        const prev = this.lastCursorUri
         const uri = URL.createObjectURL(new Blob([e.data.slice(11)], { type: 'image/png' }))
+        this.lastCursorUri = uri
         this.onCursorImage?.({
           width: v.getUint16(3),
           height: v.getUint16(5),
@@ -51,6 +65,7 @@ export class DataChannelInput implements InputChannel {
           y: v.getUint16(9),
           uri,
         })
+        if (prev) URL.revokeObjectURL(prev)
       }
     }
     this.dc = dc

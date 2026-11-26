@@ -263,8 +263,12 @@ export class NekoClient {
     this.lastMessage = Date.now()
     ws.onmessage = (e) => {
       this.lastMessage = Date.now()
-      const { event, payload } = JSON.parse(e.data)
-      this.onMessage(event, payload)
+      try {
+        const { event, payload } = JSON.parse(e.data)
+        this.onMessage(event, payload)
+      } catch (err) {
+        console.error('[neko] failed to parse websocket message', err)
+      }
     }
     ws.onclose = () => this.ws === ws && this.onSocketLost()
     // a dropped network often never closes the socket; give up on it and reconnect

@@ -8,7 +8,7 @@ import { ArrowSquareOutIcon } from '@phosphor-icons/react'
 import { IconButton } from '@/components/IconButton'
 import { chat } from './store'
 import { openInApp } from './actions'
-import { Emoji } from './Emoji'
+import { Emoji } from './Emoji.tsx'
 import { FORMAT_LIMIT, disallowedElements, rehypePlugins, remarkPlugins, safeUrl } from './markdown'
 
 // the legacy 0.875rem / 1.125rem at a 14px root

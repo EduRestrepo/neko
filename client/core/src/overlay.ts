@@ -149,6 +149,7 @@ export class Overlay {
       this.hovering = false
       this.keyboard.reset()
     })
+    on(window, 'blur', () => this.keyboard.reset())
     for (const ev of Object.keys(TOUCH_PHASE)) on(input, ev, (e) => this.onTouch(e), { passive: false })
     on(
       input,
@@ -207,6 +208,10 @@ export class Overlay {
     clearTimeout(this.moveTimer)
     this.cleanup.splice(0).forEach((fn) => fn())
     this.keyboard.reset()
+    if (this.cursor) {
+      URL.revokeObjectURL(this.cursor.uri)
+      this.cursor = null
+    }
     this.wrap.remove()
     this.box = null
   }
@@ -232,6 +237,7 @@ export class Overlay {
     if (!this.box || !area) return
     const { width, height } = this.client.state.screen.size
     const { offsetWidth: W, offsetHeight: H } = area
+    if (width <= 0 || height <= 0 || W <= 0 || H <= 0) return
     const w = Math.min(W, (H * width) / height)
     const h = Math.min(H, (W * height) / width)
     Object.assign(this.box.style, {
@@ -252,6 +258,7 @@ export class Overlay {
   private pos(e: { clientX: number; clientY: number }): Pos {
     const r = this.canvas.getBoundingClientRect()
     const { width, height } = this.client.state.screen.size
+    if (r.width <= 0 || r.height <= 0 || width <= 0 || height <= 0) return { x: 0, y: 0 }
     const clamp = (v: number, max: number) => Math.max(0, Math.min(Math.round(v), max))
     return {
       x: clamp((width / r.width) * (e.clientX - r.left), width),

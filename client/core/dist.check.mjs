@@ -38,10 +38,11 @@ for (const name of [
 // the client is free of the keyboard/mouse overlay and the Guacamole keyboard: a stream-only
 // consumer that imports NekoClient (and tree-shakes the rest, sideEffects: false) never loads them
 const imports = (file, seen = new Set()) => {
-  if (seen.has(file)) return seen
-  seen.add(file)
-  for (const [, spec] of readFileSync(join(dist, file), 'utf8').matchAll(/(?:from|import) ["'](\.[^"']+)["']/g))
-    imports(join(file, '..', spec), seen)
+  const norm = file.replace(/\\/g, '/')
+  if (seen.has(norm)) return seen
+  seen.add(norm)
+  for (const [, spec] of readFileSync(join(dist, norm), 'utf8').matchAll(/(?:from|import) ["'](\.[^"']+)["']/g))
+    imports(join(norm, '..', spec), seen)
   return seen
 }
 const clientGraph = [...imports('client.js')]

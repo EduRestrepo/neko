@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -21,8 +21,8 @@ import { IconButton } from '@/components/IconButton'
 import { PopoverContent } from '@/components/ui/popover'
 import { useNeko } from '@/state/provider'
 import { chat } from './store'
-import { emoji, pickedEmoji } from './emoji'
-import { Emoji } from './Emoji'
+import { emoji, pickedEmoji, type EmojiGroup } from './emoji'
+import { Emoji } from './Emoji.tsx'
 
 // the icon of each group's tab at the bottom of the picker
 const GROUP_ICON: Record<string, Icon> = {
@@ -39,6 +39,54 @@ const GROUP_ICON: Record<string, Icon> = {
   flags: FlagIcon,
 }
 
+const EmojiGrid = memo(function EmojiGrid({
+  groups,
+  filtered,
+  searching,
+  onPick,
+  onHover,
+  groupEls,
+}: {
+  groups: EmojiGroup[]
+  filtered: string[]
+  searching: boolean
+  onPick: (name: string) => void
+  onHover: (name: string) => void
+  groupEls: React.RefObject<(HTMLLIElement | null)[]>
+}) {
+  const renderItem = (name: string, key: string) => (
+    <li key={key} className="cursor-pointer rounded-[3px] p-0.5 hover:bg-background-floating">
+      <IconButton label={`:${name}:`} data-emoji={name} onFocus={() => onHover(name)} onClick={() => onPick(name)}>
+        <Emoji name={name} />
+      </IconButton>
+    </li>
+  )
+
+  return (
+    <div
+      onMouseOver={(e) => {
+        const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-emoji]')
+        if (btn?.dataset.emoji) onHover(btn.dataset.emoji)
+      }}
+    >
+      {searching ? (
+        <ul className="flex flex-row flex-wrap">{filtered.map((n) => renderItem(n, n))}</ul>
+      ) : (
+        <ul className="flex w-[300px] flex-col">
+          {groups.map((g, gi) => (
+            <li key={g.id} ref={(el) => void (groupEls.current[gi] = el)}>
+              <span className="sticky top-[-5px] z-2 block w-full bg-background-secondary/90 py-2 text-[12px] font-medium uppercase">
+                {g.name}
+              </span>
+              <ul className="flex flex-row flex-wrap">{g.list.map((n) => renderItem(n, `${g.id}-${n}`))}</ul>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+})
+
 export function EmojiPicker({ onPick, onClose }: { onPick: (name: string) => void; onClose: () => void }) {
   const store = chat(useNeko())
   const { recent, ready } = useStore(
@@ -51,34 +99,29 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (name: string) => voi
   const scroll = useRef<HTMLDivElement>(null)
   const groupEls = useRef<(HTMLLIElement | null)[]>([])
 
-  const groups = [{ id: 'recent', name: 'Recent', list: recent }, ...(ready ? emoji.groups : [])]
+  const groups = useMemo(
+    () => [{ id: 'recent', name: 'Recent', list: recent }, ...(ready ? emoji.groups : [])],
+    [recent, ready],
+  )
   const q = search.trim().toLowerCase()
-  const filtered = q
-    ? [...emoji.names].filter((n) => n.includes(q) || emoji.keywords[n]?.some((k) => k.includes(q)))
-    : []
+  const filtered = useMemo(
+    () =>
+      q && ready ? [...emoji.names].filter((n) => n.includes(q) || emoji.keywords[n]?.some((k) => k.includes(q))) : [],
+    [q, ready],
+  )
 
-  const pick = (name: string) => {
-    pickedEmoji(store, name)
-    onPick(name)
-  }
-  const item = (name: string, key: string) => (
-    <li key={key} className={cn('cursor-pointer rounded-[3px] p-0.5', hovered === name && 'bg-background-floating')}>
-      <IconButton
-        label={`:${name}:`}
-        tabIndex={-1}
-        onMouseEnter={() => setHovered(name)}
-        onFocus={() => setHovered(name)}
-        onClick={() => pick(name)}
-      >
-        <Emoji name={name} />
-      </IconButton>
-    </li>
+  const pick = useCallback(
+    (name: string) => {
+      pickedEmoji(store, name)
+      onPick(name)
+    },
+    [store, onPick],
   )
   const onScroll = () => {
     const top = scroll.current!.scrollTop
     let i = 0
     groupEls.current.forEach((el, idx) => el && el.offsetTop <= top && (i = idx))
-    setActive(i)
+    setActive((prev) => (prev === i ? prev : i))
   }
 
   return (
@@ -100,6 +143,7 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (name: string) => voi
           <input
             className="rounded-[5px] border-0 bg-background-floating p-[5px] leading-4 font-medium text-interactive-normal placeholder:font-medium placeholder:text-text-muted"
             type="text"
+            aria-label="Search emojis"
             data-testid="emoji-search"
             value={search}
             placeholder={hovered ? `:${hovered}:` : ''}
@@ -114,20 +158,14 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (name: string) => voi
         ref={scroll}
         onScroll={onScroll}
       >
-        {q ? (
-          <ul className="flex">{filtered.map((n) => item(n, n))}</ul>
-        ) : (
-          <ul className="flex w-[300px] flex-col">
-            {groups.map((g, gi) => (
-              <li key={g.id} ref={(el) => void (groupEls.current[gi] = el)}>
-                <span className="sticky top-[-5px] z-2 block w-full bg-background-secondary/90 py-2 text-[12px] font-medium uppercase">
-                  {g.name}
-                </span>
-                <ul className="flex flex-row flex-wrap">{g.list.map((n) => item(n, `${g.id}-${n}`))}</ul>
-              </li>
-            ))}
-          </ul>
-        )}
+        <EmojiGrid
+          groups={groups}
+          filtered={filtered}
+          searching={!!q}
+          onPick={pick}
+          onHover={setHovered}
+          groupEls={groupEls}
+        />
       </div>
       <div className="flex h-9 shrink-0 flex-col justify-center bg-background-tertiary">
         {hovered && (

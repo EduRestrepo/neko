@@ -11,6 +11,7 @@ echo "Using NEKO_URL: ${NEKO_URL}"
 # use -i to install
 if [ ! -d "${PWD}/../node_modules" ] || [ "$1" == "-i" ]; then
   docker run --rm -it \
+    --user "$(id -u):$(id -g)" \
     --volume "${PWD}/../:/app" \
     --workdir="/app" \
     --entrypoint="npm" \

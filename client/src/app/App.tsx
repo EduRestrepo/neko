@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { useStore } from 'zustand'
 import { IconContext } from '@phosphor-icons/react'
 import { useShallow } from 'zustand/react/shallow'
@@ -10,12 +11,14 @@ import logo from '@/assets/images/logo.svg'
 import { Dialog } from '@/components/Dialog'
 import { Toaster } from '@/components/ui/sonner'
 import { Header } from '@/layout/Header'
-import { Side } from '@/layout/Side'
 import { RoomBar } from '@/layout/RoomBar'
 import { Stage } from '@/features/video/Stage'
 import { MemberMenu } from '@/features/members/MemberMenu'
 import { Connect } from '@/features/connect/Connect'
-import { About } from '@/features/about/About'
+import { ErrorBoundary } from './ErrorBoundary'
+
+const Side = lazy(() => import('@/layout/Side').then((m) => ({ default: m.Side })))
+const About = lazy(() => import('@/features/about/About').then((m) => ({ default: m.About })))
 
 const params = new URL(location.href).searchParams
 const cast = !!params.get('cast')
@@ -64,9 +67,9 @@ export function App() {
           )}
         >
           {!videoOnly && (
-            <div className="flex h-menu shrink-0 bg-background-tertiary" data-testid="header">
+            <header className="flex h-menu shrink-0 bg-background-tertiary" data-testid="header">
               <Header />
-            </div>
+            </header>
           )}
           {/* .video-container: index.html sizes it before the app renders (iOS) */}
           <div className="video-container flex max-w-full grow bg-black/40">
@@ -75,10 +78,20 @@ export function App() {
           {!videoOnly && <RoomBar />}
         </main>
         {!videoOnly && <MemberMenu items={memberMenu} />}
-        {expanded && <Side />}
+        {expanded && (
+          <ErrorBoundary>
+            <Suspense fallback={null}>
+              <Side />
+            </Suspense>
+          </ErrorBoundary>
+        )}
         {!connected && <Connect />}
         {!videoOnly && <Toaster />}
-        {about && <About />}
+        {about && (
+          <Suspense fallback={null}>
+            <About />
+          </Suspense>
+        )}
         <Dialog />
       </div>
     </IconContext.Provider>

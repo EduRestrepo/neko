@@ -40,6 +40,8 @@ export function Controls() {
     })),
   )
   const [shake, setShake] = useState(false)
+  const shakeTimer = useRef(0)
+  const mounted = useRef(true)
   const mic = useRef<{ track: MediaStreamTrack; stop: () => void } | null>(null)
   const [micOn, setMicOn] = useState(false)
 
@@ -54,9 +56,14 @@ export function Controls() {
     const hint = () => {
       if (client.controlling || client.state.settings.implicit_hosting) return
       setShake(true)
-      setTimeout(() => setShake(false), 5000)
+      clearTimeout(shakeTimer.current)
+      shakeTimer.current = window.setTimeout(() => setShake(false), 5000)
     }
-    return client.events.on('overlay.click', hint)
+    const off = client.events.on('overlay.click', hint)
+    return () => {
+      clearTimeout(shakeTimer.current)
+      off()
+    }
   }, [client])
 
   const micOff = () => {
@@ -66,6 +73,13 @@ export function Controls() {
     mic.current = null
     setMicOn(false)
   }
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      micOff()
+    }
+  }, [])
   // drop the mic when control is lost (the next host gets the audio input) and whenever the
   // connection is re-established: the track was attached to the old peer connection
   useEffect(() => {
@@ -74,13 +88,23 @@ export function Controls() {
 
   const toggleMic = async () => {
     if (mic.current) return micOff()
+    let stream: MediaStream | null = null
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (!mounted.current || !client.controlling || client.state.connection.status !== 'connected') {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
       const track = stream.getAudioTracks()[0]
+      if (!track) {
+        stream.getTracks().forEach((t) => t.stop())
+        return
+      }
       mic.current = { track, stop: client.shareMedia(stream) }
       setMicOn(true)
-    } catch (err: any) {
-      tell(app, t('controls.mic_error'), err.message)
+    } catch (err: unknown) {
+      stream?.getTracks().forEach((track) => track.stop())
+      tell(app, t('controls.mic_error'), err instanceof Error ? err.message : String(err))
     }
   }
 

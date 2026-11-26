@@ -42,13 +42,15 @@ export function Files() {
   const uploadsStore = store(neko)
   const { files: f, uploads } = useStore(
     uploadsStore,
-    useShallow((s) => ({ files: s.files!, uploads: s.uploads })),
+    useShallow((s) => ({ files: s.files, uploads: s.uploads })),
   )
   const admin = useStore(client.store, selectIsAdmin)
   const [drag, setDrag] = useState(false)
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const input = useRef<HTMLInputElement>(null)
+
+  if (!f) return null
 
   const canDownload = admin || f.user_download
   const canUpload = admin || f.user_upload
@@ -142,6 +144,7 @@ export function Files() {
               {sel && (
                 <input
                   type="checkbox"
+                  aria-label={item.name}
                   className="mr-[0.8em] cursor-pointer accent-style-primary"
                   checked={selected.includes(item.name)}
                   onClick={(e) => e.stopPropagation()}
@@ -164,6 +167,7 @@ export function Files() {
                   download={item.name}
                   aria-label={`Download ${item.name}`}
                   title={`Download ${item.name}`}
+                  className="rounded-xs focus-visible:outline-2 focus-visible:outline-style-primary"
                 >
                   <DownloadIcon className="size-3.5" />
                 </a>

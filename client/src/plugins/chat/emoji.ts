@@ -24,7 +24,10 @@ let loading: Promise<void> | null = null
 export function loadEmoji(chat: ChatStore) {
   if (chat.getState().emojiReady) return
   try {
-    chat.setState({ emojiRecent: JSON.parse(localStorage.getItem('emoji_recent') || '[]') })
+    const parsed: unknown = JSON.parse(localStorage.getItem('emoji_recent') || '[]')
+    if (Array.isArray(parsed)) {
+      chat.setState({ emojiRecent: parsed.filter((x): x is string => typeof x === 'string') })
+    }
   } catch {}
   loading ??= fetch('emoji.json')
     .then((r) => r.json())

@@ -6,7 +6,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const assets = join(import.meta.dirname, '../dist/assets')
-const chunks = readdirSync(assets, { recursive: true }).filter((f) => f.endsWith('.js'))
+const chunks = readdirSync(assets, { recursive: true })
+  .map((f) => String(f).replace(/\\/g, '/'))
+  .filter((f) => f.endsWith('.js'))
 const main = chunks.find((f) => f.startsWith('index-'))
 const read = (f) => readFileSync(join(assets, f), 'utf8')
 const mainSrc = read(main)

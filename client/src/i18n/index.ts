@@ -15,6 +15,12 @@ const isLang = (s: string): s is Lang => (langs as readonly string[]).includes(s
 export function detectLang(): Lang {
   const browser = navigator.language.toLowerCase()
   const base = browser.split('-')[0]
+  if (base === 'zh') {
+    if (browser.includes('tw') || browser.includes('hk') || browser.includes('mo') || browser.includes('hant')) {
+      return 'tw'
+    }
+    return 'cn'
+  }
   return langs.find((l) => l === browser) ?? langs.find((l) => l.startsWith(base)) ?? 'en'
 }
 

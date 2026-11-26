@@ -10,6 +10,14 @@ import { Chat } from './Chat'
 import { chat as store, push } from './store'
 import { mute, mutedByMe } from './actions'
 
+let chatAudio: HTMLAudioElement | null = null
+const playChatSound = () => {
+  if (typeof Audio === 'undefined') return
+  chatAudio ??= new Audio('chat.mp3')
+  chatAudio.currentTime = 0
+  chatAudio.play().catch(() => {})
+}
+
 export const chat: Plugin = {
   id: 'chat',
   ns: 'chat',
@@ -49,8 +57,7 @@ export const chat: Plugin = {
         created: new Date(payload.created),
       })
       store(neko).setState((s) => ({ texts: s.texts + 1 }))
-      if (app.getState().settings.chat_sound && payload.id !== client.state.session_id)
-        new Audio('chat.mp3').play().catch(() => {})
+      if (app.getState().settings.chat_sound && payload.id !== client.state.session_id) playChatSound()
     }
   },
   init(neko) {

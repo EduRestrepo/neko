@@ -8,7 +8,7 @@ const walk = (d) => {
   for (const f of readdirSync(d)) {
     const p = join(d, f)
     if (statSync(p).isDirectory()) walk(p)
-    else if (/\.tsx?$/.test(f) && !f.endsWith('.test.ts')) files.push(p)
+    else if (/\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f)) files.push(p)
   }
 }
 walk(root)
@@ -48,7 +48,7 @@ const visit = (f) => {
   }
   state.set(f, 1)
   stack.push(f)
-  for (const to of edges.get(f)) visit(to)
+  for (const to of edges.get(f) ?? []) visit(to)
   stack.pop()
   state.set(f, 2)
 }
