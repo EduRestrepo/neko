@@ -222,6 +222,21 @@ func (m *metricsManager) getBySession(session types.Session) *metrics {
 	return met
 }
 
+func (m *metricsManager) removeBySession(sessionId string) {
+	m.mu.Lock()
+	met, ok := m.sessions[sessionId]
+	if ok {
+		delete(m.sessions, sessionId)
+	}
+	m.mu.Unlock()
+
+	if !ok {
+		return
+	}
+
+	met.unregister()
+}
+
 type metrics struct {
 	sessionId string
 
@@ -383,11 +398,43 @@ func (met *metrics) SetSctpTransportStats(data webrtc.TransportStats) {
 // collectors
 //
 
-func (met *metrics) rtcpReceiver(rtcpCh chan []rtcp.Packet) {
+func (met *metrics) unregister() {
+	prometheus.DefaultRegisterer.Unregister(met.connectionState)
+	prometheus.DefaultRegisterer.Unregister(met.connectionStateCount)
+	prometheus.DefaultRegisterer.Unregister(met.connectionCount)
+	prometheus.DefaultRegisterer.Unregister(met.iceCandidatesUdpCount)
+	prometheus.DefaultRegisterer.Unregister(met.iceCandidatesTcpCount)
+	prometheus.DefaultRegisterer.Unregister(met.iceCandidatesUsedUdp)
+	prometheus.DefaultRegisterer.Unregister(met.iceCandidatesUsedTcp)
+	prometheus.DefaultRegisterer.Unregister(met.receiverEstimatedMaximumBitrate)
+	prometheus.DefaultRegisterer.Unregister(met.receiverEstimatedTargetBitrate)
+	prometheus.DefaultRegisterer.Unregister(met.receiverReportDelay)
+	prometheus.DefaultRegisterer.Unregister(met.receiverReportJitter)
+	prometheus.DefaultRegisterer.Unregister(met.receiverReportTotalLost)
+	prometheus.DefaultRegisterer.Unregister(met.transportLayerNacks)
+	prometheus.DefaultRegisterer.Unregister(met.iceBytesSent)
+	prometheus.DefaultRegisterer.Unregister(met.iceBytesReceived)
+	prometheus.DefaultRegisterer.Unregister(met.sctpBytesSent)
+	prometheus.DefaultRegisterer.Unregister(met.sctpBytesReceived)
+
+	met.videoIdsMu.Lock()
+	for _, entry := range met.videoIds {
+		prometheus.DefaultRegisterer.Unregister(entry)
+	}
+	met.videoIdsMu.Unlock()
+}
+
+func (met *metrics) rtcpReceiver(rtcpCh chan []rtcp.Packet, done <-chan struct{}) {
 	for {
-		packets, ok := <-rtcpCh
-		if !ok {
-			break
+		var packets []rtcp.Packet
+		var ok bool
+		select {
+		case <-done:
+			return
+		case packets, ok = <-rtcpCh:
+			if !ok {
+				return
+			}
 		}
 
 		for _, p := range packets {

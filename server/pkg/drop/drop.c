@@ -54,6 +54,7 @@ void dragWindowOpen(char **uris) {
 
   gtk_drag_source_set(widget, GDK_BUTTON1_MASK, NULL, 0, GDK_ACTION_COPY | GDK_ACTION_LINK | GDK_ACTION_ASK);
   gtk_drag_source_set_target_list(widget, target_list);
+  gtk_target_list_unref(target_list);
 
   g_signal_connect(widget, "map-event", G_CALLBACK(goDragCreate), NULL);
   g_signal_connect(widget, "enter-notify-event", G_CALLBACK(goDragCursorEnter), NULL);
@@ -70,9 +71,16 @@ void dragWindowOpen(char **uris) {
   gtk_main();
 }
 
+static gboolean dragWindowCloseIdle(gpointer user_data) {
+  if (drag_widget != NULL) {
+    gtk_widget_destroy(drag_widget);
+    drag_widget = NULL;
+  }
+  return G_SOURCE_REMOVE;
+}
+
 void dragWindowClose() {
-  gtk_widget_destroy(drag_widget);
-  drag_widget = NULL;
+  g_idle_add(dragWindowCloseIdle, NULL);
 }
 
 char **dragUrisMake(int size) {

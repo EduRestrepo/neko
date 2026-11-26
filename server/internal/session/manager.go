@@ -1,6 +1,7 @@
 package session
 
 import (
+	"crypto/subtle"
 	"errors"
 	"slices"
 	"sync"
@@ -73,6 +74,7 @@ type SessionManagerCtx struct {
 	tokens     map[string]string
 	sessions   map[string]*SessionCtx
 	sessionsMu sync.Mutex
+	saveMu     sync.Mutex
 
 	hostId atomic.Value
 
@@ -133,12 +135,11 @@ func (manager *SessionManagerCtx) Update(id string, profile types.MemberProfile)
 		return types.ErrSessionNotFound
 	}
 
-	old := session.profile
-	session.profile = profile
+	old := session.setProfile(profile)
 	manager.sessionsMu.Unlock()
 
 	// connected sessions are counted by their admin status
-	if session.state.IsConnected && old.IsAdmin != profile.IsAdmin {
+	if session.State().IsConnected && old.IsAdmin != profile.IsAdmin {
 		manager.statsDisconnected(old.IsAdmin, time.Now())
 		manager.statsConnected(profile.IsAdmin)
 	}
@@ -218,7 +219,7 @@ func (manager *SessionManagerCtx) GetByToken(token string) (types.Session, bool)
 	}
 
 	// is API session
-	if manager.apiSession != nil && manager.apiSession.token == token {
+	if manager.apiSession != nil && subtle.ConstantTimeCompare([]byte(manager.apiSession.token), []byte(token)) == 1 {
 		return manager.apiSession, true
 	}
 

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,7 +20,21 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-const multipartFormMaxMemory = 32 << 20
+const (
+	multipartFormMaxMemory = 32 << 20
+	maxUploadBodyBytes     = 512 << 20 // 512 MiB
+)
+
+func sanitizeFilename(raw string) (string, error) {
+	if raw == "" || strings.ContainsAny(raw, "/\\\x00") {
+		return "", errors.New("bad filename")
+	}
+	clean := filepath.Base(filepath.Clean(raw))
+	if clean == "" || clean == "." || clean == ".." {
+		return "", errors.New("bad filename")
+	}
+	return clean, nil
+}
 
 func NewManager(
 	sessions types.SessionManager,
@@ -98,21 +112,23 @@ func (m *Manager) refresh() (error, bool) {
 }
 
 func (m *Manager) broadcastUpdate() {
-	m.mu.RLock()
-	fileList := m.fileList
-	m.mu.RUnlock()
-
-	m.sessions.Broadcast(FILETRANSFER_UPDATE, Message{
-		Enabled:      m.config.Enabled,
-		RootDir:      m.config.RootDir,
-		UserDownload: m.config.UserDownload,
-		UserUpload:   m.config.UserUpload,
-		UserDelete:   m.config.UserDelete,
-		Files:        fileList,
-	})
+	for _, session := range m.sessions.List() {
+		if !session.State().IsConnected {
+			continue
+		}
+		m.sendUpdate(session)
+	}
 }
 
 func (m *Manager) sendUpdate(session types.Session) {
+	enabled, err := m.isEnabledForSession(session)
+	if err != nil || !enabled {
+		session.Send(FILETRANSFER_UPDATE, Message{
+			Enabled: false,
+		})
+		return
+	}
+
 	m.mu.RLock()
 	fileList := m.fileList
 	m.mu.RUnlock()
@@ -146,6 +162,21 @@ func (m *Manager) Start() error {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return fmt.Errorf("unable to start file transfer dir watcher: %w", err)
+	}
+
+	if err := watcher.Add(m.config.RootDir); err != nil {
+		_ = watcher.Close()
+		return fmt.Errorf("unable to watch file transfer dir: %w", err)
+	}
+
+	// initial refresh
+	err, changed := m.refresh()
+	if err != nil {
+		_ = watcher.Close()
+		return fmt.Errorf("unable to refresh file transfer list: %w", err)
+	}
+	if changed {
+		m.broadcastUpdate()
 	}
 
 	go func() {
@@ -192,19 +223,6 @@ func (m *Manager) Start() error {
 		}
 	}()
 
-	if err := watcher.Add(m.config.RootDir); err != nil {
-		return fmt.Errorf("unable to watch file transfer dir: %w", err)
-	}
-
-	// initial refresh
-	err, changed := m.refresh()
-	if err != nil {
-		return fmt.Errorf("unable to refresh file transfer list: %w", err)
-	}
-	if changed {
-		m.broadcastUpdate()
-	}
-
 	return nil
 }
 
@@ -229,19 +247,22 @@ func (m *Manager) deleteFileHandler(w http.ResponseWriter, r *http.Request) erro
 		return utils.HttpForbidden("file delete is not allowed for non-admin users")
 	}
 
-	filename := r.URL.Query().Get("filename")
-	badChars, err := regexp.MatchString(`(?m)\.\.(?:\/|$)`, filename)
-	if filename == "" || badChars || err != nil {
+	filename, err := sanitizeFilename(r.URL.Query().Get("filename"))
+	if err != nil {
 		return utils.HttpBadRequest().
 			WithInternalErr(err).
 			Msg("bad filename")
 	}
 
-	filename = filepath.Clean(filename)
-	filename = filepath.Base(filename)
-	filePath := filepath.Join(m.config.RootDir, filename)
+	root, err := os.OpenRoot(m.config.RootDir)
+	if err != nil {
+		return utils.HttpInternalServerError().
+			WithInternalErr(err).
+			Msg("error accessing file transfer directory")
+	}
+	defer root.Close()
 
-	if err := os.Remove(filePath); err != nil {
+	if err := root.Remove(filename); err != nil {
 		if os.IsNotExist(err) {
 			return utils.HttpNotFound("file not found")
 		}
@@ -275,6 +296,11 @@ func (m *Manager) Route(r types.Router) {
 func (m *Manager) WebSocketHandler(session types.Session, msg types.WebSocketMessage) bool {
 	switch msg.Event {
 	case FILETRANSFER_UPDATE:
+		enabled, err := m.isEnabledForSession(session)
+		if err != nil || !enabled {
+			return true
+		}
+
 		err, changed := m.refresh()
 		if err != nil {
 			m.logger.Err(err).Msg("unable to refresh file transfer list")
@@ -315,20 +341,38 @@ func (m *Manager) downloadFileHandler(w http.ResponseWriter, r *http.Request) er
 		return utils.HttpForbidden("file download is not allowed for non-admin users")
 	}
 
-	filename := r.URL.Query().Get("filename")
-	badChars, err := regexp.MatchString(`(?m)\.\.(?:\/|$)`, filename)
-	if filename == "" || badChars || err != nil {
+	filename, err := sanitizeFilename(r.URL.Query().Get("filename"))
+	if err != nil {
 		return utils.HttpBadRequest().
 			WithInternalErr(err).
 			Msg("bad filename")
 	}
 
-	// ensure filename is clean and only contains the basename
-	filename = filepath.Clean(filename)
-	filename = filepath.Base(filename)
-	filePath := filepath.Join(m.config.RootDir, filename)
+	root, err := os.OpenRoot(m.config.RootDir)
+	if err != nil {
+		return utils.HttpInternalServerError().
+			WithInternalErr(err).
+			Msg("error accessing file transfer directory")
+	}
+	defer root.Close()
 
-	http.ServeFile(w, r, filePath)
+	f, err := root.Open(filename)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return utils.HttpNotFound("file not found")
+		}
+		return utils.HttpBadRequest().
+			WithInternalErr(err).
+			Msg("unable to open file")
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		return utils.HttpBadRequest("cannot download directory")
+	}
+
+	http.ServeContent(w, r, filename, info.ModTime(), f)
 	return nil
 }
 
@@ -353,6 +397,8 @@ func (m *Manager) uploadFileHandler(w http.ResponseWriter, r *http.Request) erro
 		return utils.HttpForbidden("file upload is not allowed for non-admin users")
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBodyBytes)
+
 	err = r.ParseMultipartForm(multipartFormMaxMemory)
 	if err != nil || r.MultipartForm == nil {
 		return utils.HttpBadRequest().
@@ -367,33 +413,47 @@ func (m *Manager) uploadFileHandler(w http.ResponseWriter, r *http.Request) erro
 		}
 	}()
 
-	for _, formheader := range r.MultipartForm.File["files"] {
-		// ensure filename is clean and only contains the basename
-		filename := filepath.Clean(formheader.Filename)
-		filename = filepath.Base(filename)
-		filePath := filepath.Join(m.config.RootDir, filename)
+	root, err := os.OpenRoot(m.config.RootDir)
+	if err != nil {
+		return utils.HttpInternalServerError().
+			WithInternalErr(err).
+			Msg("error accessing file transfer directory")
+	}
+	defer root.Close()
 
-		formfile, err := formheader.Open()
+	for _, formheader := range r.MultipartForm.File["files"] {
+		filename, err := sanitizeFilename(filepath.Base(formheader.Filename))
 		if err != nil {
 			return utils.HttpBadRequest().
 				WithInternalErr(err).
-				Msg("error opening formdata file")
+				Msg("bad filename")
 		}
-		defer formfile.Close()
 
-		f, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
-		if err != nil {
-			return utils.HttpInternalServerError().
-				WithInternalErr(err).
-				Msg("error opening file for writing")
-		}
-		defer f.Close()
+		if err := func() error {
+			formfile, err := formheader.Open()
+			if err != nil {
+				return utils.HttpBadRequest().
+					WithInternalErr(err).
+					Msg("error opening formdata file")
+			}
+			defer formfile.Close()
 
-		_, err = io.Copy(f, formfile)
-		if err != nil {
-			return utils.HttpInternalServerError().
-				WithInternalErr(err).
-				Msg("error writing file")
+			f, err := root.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+			if err != nil {
+				return utils.HttpInternalServerError().
+					WithInternalErr(err).
+					Msg("error opening file for writing")
+			}
+			defer f.Close()
+
+			if _, err = io.Copy(f, formfile); err != nil {
+				return utils.HttpInternalServerError().
+					WithInternalErr(err).
+					Msg("error writing file")
+			}
+			return nil
+		}(); err != nil {
+			return err
 		}
 	}
 

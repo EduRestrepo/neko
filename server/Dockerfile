@@ -21,6 +21,11 @@ ARG GIT_BRANCH
 ARG GIT_TAG
 
 #
+# download Go dependencies first for better layer caching
+COPY go.mod go.sum ./
+RUN go mod download
+
+#
 # build server
 COPY . .
 RUN ./build

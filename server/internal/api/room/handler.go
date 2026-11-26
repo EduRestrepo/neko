@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"net/http"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 
@@ -16,7 +17,14 @@ type RoomHandler struct {
 	desktop  types.DesktopManager
 	capture  types.CaptureManager
 
+	privateModeMu    sync.RWMutex
 	privateModeImage []byte
+}
+
+func (h *RoomHandler) getPrivateModeImage() []byte {
+	h.privateModeMu.RLock()
+	defer h.privateModeMu.RUnlock()
+	return h.privateModeImage
 }
 
 func New(
@@ -34,7 +42,9 @@ func New(
 	sessions.OnSettingsChanged(func(session types.Session, new, old types.Settings) {
 		if old.PrivateMode && !new.PrivateMode {
 			log.Debug().Msg("clearing private mode fallback image")
+			h.privateModeMu.Lock()
 			h.privateModeImage = nil
+			h.privateModeMu.Unlock()
 			return
 		}
 
@@ -47,7 +57,9 @@ func New(
 			}
 
 			log.Debug().Msg("using private mode fallback image")
+			h.privateModeMu.Lock()
 			h.privateModeImage = bytes
+			h.privateModeMu.Unlock()
 		}
 	})
 
@@ -118,8 +130,22 @@ func (h *RoomHandler) Route(r types.Router) {
 
 func (h *RoomHandler) uploadMiddleware(w http.ResponseWriter, r *http.Request) (context.Context, error) {
 	session, ok := auth.GetSession(r)
-	if !ok || (!session.IsHost() && (!session.Profile().CanHost || !h.sessions.Settings().ImplicitHosting)) {
-		return nil, utils.HttpForbidden("without implicit hosting, only host can upload files")
+	if !ok {
+		return nil, utils.HttpUnauthorized("session not found")
+	}
+
+	if session.PrivateModeEnabled() {
+		return nil, utils.HttpForbidden("private mode is enabled")
+	}
+
+	settings := h.sessions.Settings()
+	if !session.IsHost() {
+		if !session.Profile().CanHost || !settings.ImplicitHosting {
+			return nil, utils.HttpForbidden("without implicit hosting, only host can upload files")
+		}
+		if settings.LockedControls && !session.Profile().IsAdmin {
+			return nil, utils.HttpForbidden("controls are locked")
+		}
 	}
 
 	return nil, nil

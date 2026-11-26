@@ -1,6 +1,8 @@
 package object
 
 import (
+	"crypto/subtle"
+
 	"github.com/m1k1o/neko/server/pkg/types"
 )
 
@@ -10,7 +12,7 @@ type memberEntry struct {
 }
 
 func (m *memberEntry) CheckPassword(password string) bool {
-	return m.password == password
+	return subtle.ConstantTimeCompare([]byte(m.password), []byte(password)) == 1
 }
 
 type User struct {

@@ -162,7 +162,10 @@ func (peer *WebRTCPeerCtx) estimatorReader() {
 		}
 
 		// if estimation or video is disabled, do nothing
-		if !peer.videoAuto || peer.videoDisabled || peer.paused || conf.Passive {
+		peer.mu.Lock()
+		skipEstimation := !peer.videoAuto || peer.videoDisabled || peer.paused || conf.Passive
+		peer.mu.Unlock()
+		if skipEstimation {
 			continue
 		}
 

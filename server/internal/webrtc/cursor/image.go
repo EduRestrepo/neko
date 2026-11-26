@@ -1,6 +1,7 @@
 package cursor
 
 import (
+	"errors"
 	"reflect"
 	"sync"
 
@@ -58,7 +59,9 @@ func (manager *image) Start() {
 			return
 		}
 
+		manager.cacheMu.Lock()
 		manager.current = entry
+		manager.cacheMu.Unlock()
 
 		manager.listenersMu.RLock()
 		for _, l := range manager.listeners {
@@ -119,8 +122,11 @@ func (manager *image) getCached(serial uint64) (*imageEntry, error) {
 }
 
 func (manager *image) GetCurrent() (cur *types.CursorImage, img []byte, err error) {
-	if manager.current != nil {
-		return manager.current.CursorImage, manager.current.ImagePNG, nil
+	manager.cacheMu.RLock()
+	current := manager.current
+	manager.cacheMu.RUnlock()
+	if current != nil {
+		return current.CursorImage, current.ImagePNG, nil
 	}
 
 	entry, err := manager.fetchEntry()
@@ -128,7 +134,9 @@ func (manager *image) GetCurrent() (cur *types.CursorImage, img []byte, err erro
 		return nil, nil, err
 	}
 
+	manager.cacheMu.Lock()
 	manager.current = entry
+	manager.cacheMu.Unlock()
 	return entry.CursorImage, entry.ImagePNG, nil
 }
 
@@ -154,6 +162,9 @@ func (manager *image) RemoveListener(listener ImageListener) {
 
 func (manager *image) fetchEntry() (*imageEntry, error) {
 	cur := manager.desktop.GetCursorImage()
+	if cur == nil {
+		return nil, errors.New("cursor image unavailable")
+	}
 
 	img, err := utils.CreatePNGImage(cur.Image)
 	if err != nil {

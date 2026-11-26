@@ -46,14 +46,17 @@ func (manager *DesktopManagerCtx) DropFiles(x int, y int, files []string) bool {
 		manager.ButtonUp(1)
 	})
 
-	finished := make(chan bool)
+	finished := make(chan bool, 1)
 	drop.Emmiter.Once("finish", func(payload ...any) {
 		b, ok := payload[0].(bool)
 		// workaround until https://github.com/kataras/go-events/pull/8 is merged
 		if !ok {
 			b = (payload[0].([]any))[0].(bool)
 		}
-		finished <- b
+		select {
+		case finished <- b:
+		default:
+		}
 	})
 
 	manager.ResetKeys()

@@ -133,6 +133,10 @@ func (h *MembersHandler) membersUpdatePassword(w http.ResponseWriter, r *http.Re
 		return err
 	}
 
+	if data.Password == "" {
+		return utils.HttpBadRequest("password cannot be empty")
+	}
+
 	if err := h.members.UpdatePassword(member.ID, data.Password); err != nil {
 		return utils.HttpInternalServerError().WithInternalErr(err)
 	}

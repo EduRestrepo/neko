@@ -3,6 +3,7 @@ package room
 import (
 	"net/http"
 
+	"github.com/m1k1o/neko/server/internal/capture"
 	"github.com/m1k1o/neko/server/pkg/types/event"
 	"github.com/m1k1o/neko/server/pkg/types/message"
 	"github.com/m1k1o/neko/server/pkg/utils"
@@ -28,8 +29,8 @@ func (h *RoomHandler) broadcastStart(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 
-	if data.URL == "" {
-		return utils.HttpBadRequest("missing broadcast URL")
+	if err := capture.ValidateBroadcastURL(data.URL); err != nil {
+		return utils.HttpBadRequest(err.Error())
 	}
 
 	broadcast := h.capture.Broadcast()

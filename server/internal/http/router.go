@@ -39,7 +39,7 @@ func WithCORS(allowOrigin func(origin string) bool) RouterOption {
 			AllowOriginFunc: func(r *http.Request, origin string) bool {
 				return allowOrigin(origin)
 			},
-			AllowedMethods:   []string{"GET", "POST", "DELETE", "OPTIONS"},
+			AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 			AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token"},
 			ExposedHeaders:   []string{"Link"},
 			AllowCredentials: true,
@@ -134,12 +134,14 @@ func routeHandler(fn types.RouterHandler) http.HandlerFunc {
 		logEntry, _ := r.Context().Value(middleware.LogEntryCtxKey).(*logEntry)
 
 		if err := fn(w, r); err != nil {
-			logEntry.Error(err)
+			if logEntry != nil {
+				logEntry.Error(err)
+			}
 			errorHandler(err, w, r)
 		}
 
 		// set session if exits
-		if session, ok := auth.GetSession(r); ok {
+		if session, ok := auth.GetSession(r); ok && logEntry != nil {
 			logEntry.SetSession(session)
 		}
 	}
@@ -153,11 +155,13 @@ func middlewareHandler(fn types.MiddlewareHandler) func(http.Handler) http.Handl
 
 			ctx, err := fn(w, r)
 			if err != nil {
-				logEntry.Error(err)
+				if logEntry != nil {
+					logEntry.Error(err)
+				}
 				errorHandler(err, w, r)
 
 				// set session if exits
-				if session, ok := auth.GetSession(r); ok {
+				if session, ok := auth.GetSession(r); ok && logEntry != nil {
 					logEntry.SetSession(session)
 				}
 

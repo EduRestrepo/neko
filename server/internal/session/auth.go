@@ -9,35 +9,49 @@ import (
 	"github.com/m1k1o/neko/server/pkg/types"
 )
 
-func (manager *SessionManagerCtx) CookieSetToken(w http.ResponseWriter, token string) {
-	sameSite := http.SameSiteDefaultMode
-	if manager.config.Cookie.Secure {
-		sameSite = http.SameSiteNoneMode
+func (manager *SessionManagerCtx) cookieSameSite() http.SameSite {
+	switch strings.ToLower(strings.TrimSpace(manager.config.Cookie.SameSite)) {
+	case "none":
+		if manager.config.Cookie.Secure {
+			return http.SameSiteNoneMode
+		}
+		return http.SameSiteLaxMode
+	case "strict":
+		return http.SameSiteStrictMode
+	default:
+		return http.SameSiteLaxMode
 	}
-	path := manager.cookiePath()
+}
 
+func (manager *SessionManagerCtx) CookieSetToken(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     manager.config.Cookie.Name,
 		Value:    token,
 		Expires:  time.Now().Add(manager.config.Cookie.Expiration),
 		Secure:   manager.config.Cookie.Secure,
-		SameSite: sameSite,
+		SameSite: manager.cookieSameSite(),
 		HttpOnly: manager.config.Cookie.HTTPOnly,
 		Domain:   manager.config.Cookie.Domain,
-		Path:     path,
+		Path:     manager.cookiePath(),
 	})
 }
 
 func (manager *SessionManagerCtx) CookieClearToken(w http.ResponseWriter, r *http.Request) {
-	cookie, err := r.Cookie(manager.config.Cookie.Name)
-	if err != nil {
+	if _, err := r.Cookie(manager.config.Cookie.Name); err != nil {
 		return
 	}
 
-	cookie.Value = ""
-	cookie.Expires = time.Unix(0, 0)
-	cookie.Path = manager.cookiePath()
-	http.SetCookie(w, cookie)
+	http.SetCookie(w, &http.Cookie{
+		Name:     manager.config.Cookie.Name,
+		Value:    "",
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0),
+		Secure:   manager.config.Cookie.Secure,
+		SameSite: manager.cookieSameSite(),
+		HttpOnly: manager.config.Cookie.HTTPOnly,
+		Domain:   manager.config.Cookie.Domain,
+		Path:     manager.cookiePath(),
+	})
 }
 
 func (manager *SessionManagerCtx) cookiePath() string {

@@ -20,13 +20,13 @@ type MemberProviderCtx struct {
 }
 
 func (provider *MemberProviderCtx) Connect() error {
-	var err error
-
 	for _, entry := range provider.config.Users {
-		_, err = provider.Insert(entry.Username, entry.Password, entry.Profile)
+		if _, err := provider.Insert(entry.Username, entry.Password, entry.Profile); err != nil {
+			return err
+		}
 	}
 
-	return err
+	return nil
 }
 
 func (provider *MemberProviderCtx) Disconnect() error {

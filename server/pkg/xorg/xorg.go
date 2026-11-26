@@ -201,11 +201,15 @@ func ChangeScreenSize(s types.ScreenSize) (types.ScreenSize, error) {
 	mu.Lock()
 	defer mu.Unlock()
 
+	if s.Width < 8 || s.Height <= 0 {
+		return s, fmt.Errorf("invalid screen dimensions %dx%d", s.Width, s.Height)
+	}
+
 	// round width to 8, because of Xorg
 	s.Width = s.Width - (s.Width % 8)
 
 	// if rate is 0, set it to 60
-	if s.Rate == 0 {
+	if s.Rate <= 0 {
 		s.Rate = 60
 	}
 
@@ -275,10 +279,16 @@ func GetCursorImage() *types.CursorImage {
 	defer mu.Unlock()
 
 	cur := C.XGetCursorImage()
+	if cur == nil {
+		return nil
+	}
 	defer C.XFree(unsafe.Pointer(cur))
 
 	width := int(cur.width)
 	height := int(cur.height)
+	if width <= 0 || height <= 0 || cur.pixels == nil {
+		return nil
+	}
 
 	// Xlib stores 32-bit data in longs, even if longs are 64-bits on 64-bit systems.
 	ptrSize := strconv.IntSize / 8
@@ -314,6 +324,9 @@ func GetScreenshotImage() *image.RGBA {
 
 	var w, h C.int
 	pixelsUnsafe := C.XGetScreenshot(&w, &h)
+	if pixelsUnsafe == nil || w <= 0 || h <= 0 {
+		return image.NewRGBA(image.Rectangle{})
+	}
 	pixels := C.GoBytes(unsafe.Pointer(pixelsUnsafe), w*h*3)
 	defer C.free(unsafe.Pointer(pixelsUnsafe))
 

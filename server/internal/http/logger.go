@@ -3,6 +3,8 @@ package http
 import (
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -11,6 +13,22 @@ import (
 	"github.com/m1k1o/neko/server/pkg/types"
 	"github.com/m1k1o/neko/server/pkg/utils"
 )
+
+func redactRequestURI(rawURI string) string {
+	u, err := url.ParseRequestURI(rawURI)
+	if err != nil || u.RawQuery == "" {
+		return rawURI
+	}
+	q := u.Query()
+	for k := range q {
+		switch strings.ToLower(k) {
+		case "token", "pwd", "password", "code", "state", "access_token":
+			q.Set(k, "REDACTED")
+		}
+	}
+	u.RawQuery = q.Encode()
+	return u.RequestURI()
+}
 
 type logFormatter struct {
 	logger zerolog.Logger
@@ -38,7 +56,7 @@ func (l *logFormatter) NewLogEntry(r *http.Request) middleware.LogEntry {
 	req["method"] = r.Method
 	req["remote"] = r.RemoteAddr
 	req["agent"] = r.UserAgent()
-	req["uri"] = fmt.Sprintf("%s://%s%s", scheme, r.Host, r.RequestURI)
+	req["uri"] = fmt.Sprintf("%s://%s%s", scheme, r.Host, redactRequestURI(r.RequestURI))
 
 	return &logEntry{
 		logger: l.logger.With().Interface("req", req).Logger(),

@@ -3,8 +3,8 @@
 static void gstreamer_pipeline_log(GstPipelineCtx *ctx, char* level, const char* format, ...) {
   va_list argptr;
   va_start(argptr, format);
-  char buffer[100];
-  vsprintf(buffer, format, argptr);
+  char buffer[1024];
+  vsnprintf(buffer, sizeof(buffer), format, argptr);
   va_end(argptr);
   goPipelineLog(ctx->pipelineId, level, buffer);
 }
@@ -73,11 +73,15 @@ GstPipelineCtx *gstreamer_pipeline_create(char *pipelineStr, int pipelineId, GEr
 
   // create gstreamer pipeline context
   GstPipelineCtx *ctx = calloc(1, sizeof(GstPipelineCtx));
+  if (ctx == NULL) {
+    gst_object_unref(pipeline);
+    return NULL;
+  }
   ctx->pipelineId = pipelineId;
   ctx->pipeline = pipeline;
 
   GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(pipeline));
-  gst_bus_add_watch(bus, gstreamer_bus_call, ctx);
+  ctx->busWatchId = gst_bus_add_watch(bus, gstreamer_bus_call, ctx);
   gst_object_unref(bus);
 
   return ctx;
@@ -109,6 +113,7 @@ static GstFlowReturn gstreamer_send_new_sample_handler(GstElement *object, gpoin
 
 void gstreamer_pipeline_attach_appsink(GstPipelineCtx *ctx, char *sinkName) {
   ctx->appsink = gst_bin_get_by_name(GST_BIN(ctx->pipeline), sinkName);
+  if (ctx->appsink == NULL) return;
   g_object_set(ctx->appsink, "emit-signals", TRUE, "sync", FALSE, NULL);
   g_signal_connect(ctx->appsink, "new-sample", G_CALLBACK(gstreamer_send_new_sample_handler), ctx);
 }
@@ -126,6 +131,15 @@ void gstreamer_pipeline_pause(GstPipelineCtx *ctx) {
 }
 
 void gstreamer_pipeline_destory(GstPipelineCtx *ctx) {
+  if (ctx->busWatchId > 0) {
+    g_source_remove(ctx->busWatchId);
+    ctx->busWatchId = 0;
+  }
+
+  if (ctx->appsink) {
+    g_object_set(ctx->appsink, "emit-signals", FALSE, NULL);
+  }
+
   // end appsrc, if exists
   if (ctx->appsrc) {
     gst_app_src_end_of_stream(GST_APP_SRC(ctx->appsrc));
@@ -148,6 +162,7 @@ void gstreamer_pipeline_destory(GstPipelineCtx *ctx) {
   }
 
   gst_object_unref(ctx->pipeline);
+  ctx->pipeline = NULL;
 }
 
 void gstreamer_pipeline_push(GstPipelineCtx *ctx, void *buffer, int bufferLen) {
@@ -207,7 +222,7 @@ gboolean gstreamer_pipeline_set_caps_resolution(GstPipelineCtx *ctx, const gchar
 
 gboolean gstreamer_pipeline_emit_video_keyframe(GstPipelineCtx *ctx) {
 	GstClock *clock = gst_pipeline_get_clock(GST_PIPELINE(ctx->pipeline));
-	gst_object_ref(clock);
+	if (clock == NULL) return FALSE;
 
 	GstClockTime time = gst_clock_get_time(clock);
 	GstClockTime now = time - gst_element_get_base_time(ctx->pipeline);

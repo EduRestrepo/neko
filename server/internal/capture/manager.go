@@ -3,8 +3,10 @@ package capture
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -13,6 +15,27 @@ import (
 	"github.com/m1k1o/neko/server/pkg/types"
 	"github.com/m1k1o/neko/server/pkg/types/codec"
 )
+
+func ValidateBroadcastURL(raw string) error {
+	if raw == "" {
+		return errors.New("broadcast URL cannot be empty")
+	}
+	for _, r := range raw {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '\'' || r == '"' || r == '!' || r == '\\' {
+			return fmt.Errorf("broadcast URL contains invalid character %q", r)
+		}
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return errors.New("broadcast URL must be a valid URL with host")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "rtmp", "rtmps", "rtmpt", "rtmpts", "srt", "http", "https", "udp":
+		return nil
+	default:
+		return fmt.Errorf("unsupported broadcast URL scheme %q", parsed.Scheme)
+	}
+}
 
 type CaptureManagerCtx struct {
 	logger   zerolog.Logger
@@ -81,6 +104,9 @@ func New(desktop types.DesktopManager, sessions types.SessionManager, config *co
 
 		// sinks
 		broadcast: broadcastNew(func(url string) (string, error) {
+			if err := ValidateBroadcastURL(url); err != nil {
+				return "", err
+			}
 			if config.BroadcastPipeline != "" {
 				var pipeline = config.BroadcastPipeline
 				if hostname, err := os.Hostname(); err == nil {

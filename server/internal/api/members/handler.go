@@ -31,9 +31,8 @@ func New(
 }
 
 func (h *MembersHandler) Route(r types.Router) {
-	r.Get("/", h.membersList)
-
 	r.With(auth.AdminsOnly).Group(func(r types.Router) {
+		r.Get("/", h.membersList)
 		r.Post("/", h.membersCreate)
 		r.With(h.ExtractMember).Route("/{memberId}", func(r types.Router) {
 			r.Get("/", h.membersRead)

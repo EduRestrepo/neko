@@ -14,7 +14,10 @@ type MemberBulkUpdatePayload struct {
 	Profile types.MemberProfile `json:"profile"`
 }
 
+const maxBulkBodyBytes = 1 << 20 // 1 MiB
+
 func (h *MembersHandler) membersBulkUpdate(w http.ResponseWriter, r *http.Request) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBulkBodyBytes)
 	bytes, err := io.ReadAll(r.Body)
 	if err != nil {
 		return utils.HttpBadRequest("unable to read post body").WithInternalErr(err)
@@ -61,6 +64,7 @@ type MemberBulkDeletePayload struct {
 }
 
 func (h *MembersHandler) membersBulkDelete(w http.ResponseWriter, r *http.Request) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBulkBodyBytes)
 	bytes, err := io.ReadAll(r.Body)
 	if err != nil {
 		return utils.HttpBadRequest("unable to read post body").WithInternalErr(err)

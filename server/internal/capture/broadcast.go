@@ -100,7 +100,7 @@ func (manager *BroacastManagerCtx) Start(url string) error {
 
 	manager.url = url
 
-	err := manager.createPipeline()
+	err := manager.createPipelineForURL(url)
 	if err != nil {
 		return err
 	}
@@ -134,6 +134,10 @@ func (manager *BroacastManagerCtx) Url() string {
 }
 
 func (manager *BroacastManagerCtx) createPipeline() error {
+	return manager.createPipelineForURL(manager.Url())
+}
+
+func (manager *BroacastManagerCtx) createPipelineForURL(url string) error {
 	manager.pipelineMu.Lock()
 	defer manager.pipelineMu.Unlock()
 
@@ -141,13 +145,13 @@ func (manager *BroacastManagerCtx) createPipeline() error {
 		return types.ErrCapturePipelineAlreadyExists
 	}
 
-	pipelineStr, err := manager.pipelineFn(manager.url)
+	pipelineStr, err := manager.pipelineFn(url)
 	if err != nil {
 		return err
 	}
 
 	manager.logger.Info().
-		Str("url", manager.url).
+		Str("url", url).
 		Str("src", pipelineStr).
 		Msgf("starting pipeline")
 

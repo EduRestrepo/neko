@@ -110,7 +110,7 @@ func (manager *originCapturingWebSocketManager) Upgrade(checkOrigin types.CheckO
 func TestWebSocketOriginAllowsInternalDialWithoutOrigin(t *testing.T) {
 	webSocketManager := &originCapturingWebSocketManager{}
 	serverConfig := &config.Server{CORS: []string{"https://neko.example.test"}}
-	memberConfig := &config.Member{}
+	memberConfig := &config.Member{Provider: "noauth"}
 	sessionManager := session.New(&config.Session{})
 	apiManager := api.New(sessionManager, member.New(sessionManager, memberConfig), nil, nil, memberConfig, serverConfig)
 	New(webSocketManager, apiManager, serverConfig, memberConfig)
@@ -134,7 +134,7 @@ func TestWebSocketOriginAllowsInternalDialWithoutOrigin(t *testing.T) {
 func TestWebSocketOriginDefaultsToSameOrigin(t *testing.T) {
 	webSocketManager := &originCapturingWebSocketManager{}
 	serverConfig := &config.Server{}
-	memberConfig := &config.Member{}
+	memberConfig := &config.Member{Provider: "noauth"}
 	sessionManager := session.New(&config.Session{})
 	apiManager := api.New(sessionManager, member.New(sessionManager, memberConfig), nil, nil, memberConfig, serverConfig)
 	New(webSocketManager, apiManager, serverConfig, memberConfig)

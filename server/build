@@ -22,18 +22,19 @@ fi
 
 #
 # load server dependencies
-go get -v -t .
+go mod download
 
 #
 # build server
 go build \
+    -mod=readonly \
     -o bin/neko \
     -ldflags "
         -s -w
-        -X 'm1k1o/neko.buildDate=`date -u +'%Y-%m-%dT%H:%M:%SZ'`'
-        -X 'm1k1o/neko.gitCommit=${GIT_COMMIT}'
-        -X 'm1k1o/neko.gitBranch=${GIT_BRANCH}'
-        -X 'm1k1o/neko.gitTag=${GIT_TAG}'
+        -X 'github.com/m1k1o/neko/server.buildDate=$(date -u +'%Y-%m-%dT%H:%M:%SZ')'
+        -X 'github.com/m1k1o/neko/server.gitCommit=${GIT_COMMIT}'
+        -X 'github.com/m1k1o/neko/server.gitBranch=${GIT_BRANCH}'
+        -X 'github.com/m1k1o/neko/server.gitTag=${GIT_TAG}'
     " \
     cmd/neko/main.go;
 

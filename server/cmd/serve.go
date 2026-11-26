@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -18,6 +19,7 @@ import (
 	"github.com/m1k1o/neko/server/internal/session"
 	"github.com/m1k1o/neko/server/internal/webrtc"
 	"github.com/m1k1o/neko/server/internal/websocket"
+	"github.com/m1k1o/neko/server/pkg/types"
 )
 
 func init() {
@@ -160,6 +162,9 @@ func (c *serve) Start(cmd *cobra.Command) {
 		&c.configs.WebRTC,
 	)
 	c.managers.webRTC.Start()
+	c.managers.session.OnDeleted(func(session types.Session) {
+		c.managers.webRTC.RemoveSessionMetrics(session.ID())
+	})
 
 	c.managers.webSocket = websocket.New(
 		c.managers.session,
@@ -233,7 +238,7 @@ func (c *serve) Run(cmd *cobra.Command, args []string) {
 	c.logger.Info().Msg("neko ready")
 
 	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, os.Interrupt)
+	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
 	sig := <-quit
 
 	c.logger.Warn().Msgf("received %s, attempting graceful shutdown", sig)

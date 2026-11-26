@@ -52,11 +52,15 @@ int XDisplayOpen(char *name) {
 }
 
 void XDisplayClose(void) {
+  if (DISPLAY == NULL) {
+    return;
+  }
   if (XTEST_KEYBOARD != NULL) {
     XCloseDevice(DISPLAY, XTEST_KEYBOARD);
     XTEST_KEYBOARD = NULL;
   }
   XCloseDisplay(DISPLAY);
+  DISPLAY = NULL;
 }
 
 void XMove(int x, int y) {
@@ -77,6 +81,12 @@ void XCursorPosition(int *x, int *y) {
 void XScroll(int deltaX, int deltaY) {
   Display *display = getXDisplay();
 
+  const int maxScrollSteps = 100;
+  if (deltaY > maxScrollSteps) deltaY = maxScrollSteps;
+  if (deltaY < -maxScrollSteps) deltaY = -maxScrollSteps;
+  if (deltaX > maxScrollSteps) deltaX = maxScrollSteps;
+  if (deltaX < -maxScrollSteps) deltaX = -maxScrollSteps;
+
   int ydir;
   if (deltaY > 0) {
     ydir = 4; // button 4 is up
@@ -91,12 +101,14 @@ void XScroll(int deltaX, int deltaY) {
     xdir = 7; // button 7 is left
   }
 
-  for (int i = 0; i < abs(deltaY); i++) {
+  int ySteps = deltaY < 0 ? -deltaY : deltaY;
+  for (int i = 0; i < ySteps; i++) {
     XTestFakeButtonEvent(display, ydir, 1, CurrentTime);
     XTestFakeButtonEvent(display, ydir, 0, CurrentTime);
   }
 
-  for (int i = 0; i < abs(deltaX); i++) {
+  int xSteps = deltaX < 0 ? -deltaX : deltaX;
+  for (int i = 0; i < xSteps; i++) {
     XTestFakeButtonEvent(display, xdir, 1, CurrentTime);
     XTestFakeButtonEvent(display, xdir, 0, CurrentTime);
   }
@@ -213,12 +225,13 @@ KeyCode XkbAddKeyKeysym(Display* dpy, KeySym keysym) {
   }
 
   // no free keycodes
-  if (key < xkb->min_key_code)
+  if (key < xkb->min_key_code) {
+    XkbFreeKeyboard(xkb, XkbAllComponentsMask, True);
     return 0;
+  }
 
   // assign empty structure
-  changes = *(XkbMapChangesRec *) malloc(sizeof(XkbMapChangesRec));
-  for (int i = 0; i < sizeof(changes); i++) ((char *) &changes)[i] = 0;
+  memset(&changes, 0, sizeof(changes));
 
   XConvertCase(keysym, &lower, &upper);
 
@@ -241,11 +254,13 @@ KeyCode XkbAddKeyKeysym(Display* dpy, KeySym keysym) {
   changes.first_key_sym = key;
   changes.num_key_syms = 1;
 
+  KeyCode result = 0;
   if (XkbChangeMap(dpy, xkb, &changes)) {
-    return key;
+    result = key;
   }
 
-  return 0;
+  XkbFreeKeyboard(xkb, XkbAllComponentsMask, True);
+  return result;
 }
 
 void XKey(KeySym keysym, int down) {
@@ -285,6 +300,9 @@ Status XSetScreenConfiguration(int width, int height, short rate) {
   Display *display = getXDisplay();
   Window root = DefaultRootWindow(display);
   XRRScreenConfiguration *conf = XRRGetScreenInfo(display, root);
+  if (conf == NULL) {
+    return RRSetConfigFailed;
+  }
 
   XRRScreenSize *xrrs;
   int num_sizes;
@@ -300,6 +318,7 @@ Status XSetScreenConfiguration(int width, int height, short rate) {
 
   // if we cannot find the size
   if (size_index == -1) {
+    XRRFreeScreenConfigInfo(conf);
     return RRSetConfigFailed;
   }
 
@@ -314,6 +333,9 @@ void XGetScreenConfiguration(int *width, int *height, short *rate) {
   Display *display = getXDisplay();
   Window root = DefaultRootWindow(display);
   XRRScreenConfiguration *conf = XRRGetScreenInfo(display, root);
+  if (conf == NULL) {
+    return;
+  }
 
   Rotation current_rotation;
   SizeID current_size_id = XRRConfigCurrentConfiguration(conf, &current_rotation);
@@ -324,6 +346,7 @@ void XGetScreenConfiguration(int *width, int *height, short *rate) {
 
   // if we cannot find the size
   if (current_size_id >= num_sizes) {
+    XRRFreeScreenConfigInfo(conf);
     return;
   }
 
@@ -355,37 +378,57 @@ void XGetScreenConfigurations() {
 
 // Inspired by https://github.com/raboof/xrandr/blob/master/xrandr.c
 void XCreateScreenMode(int width, int height, short rate) {
+  if (width <= 0 || height <= 0 || rate <= 0) {
+    return;
+  }
+
   Display *display = getXDisplay();
   Window root = DefaultRootWindow(display);
 
   // create new mode info
   XRRModeInfo *mode_info = XCreateScreenModeInfo(width, height, rate);
+  if (mode_info == NULL) {
+    return;
+  }
 
   // create new mode
   RRMode mode = XRRCreateMode(display, root, mode_info);
   XSync(display, 0);
 
   // add new mode to all outputs
-	XRRScreenResources *resources = XRRGetScreenResources(display, root);
-  for (int i = 0; i < resources->noutput; ++i) {
-    XRRAddOutputMode(display, resources->outputs[i], mode);
+  XRRScreenResources *resources = XRRGetScreenResources(display, root);
+  if (resources != NULL) {
+    for (int i = 0; i < resources->noutput; ++i) {
+      XRRAddOutputMode(display, resources->outputs[i], mode);
+    }
+    XRRFreeScreenResources(resources);
   }
 
-  XRRFreeScreenResources(resources);
   XRRFreeModeInfo(mode_info);
 }
 
 // Inspired by https://fossies.org/linux/xwayland/hw/xwayland/xwayland-cvt.c
 XRRModeInfo *XCreateScreenModeInfo(int hdisplay, int vdisplay, short vrefresh) {
+  if (hdisplay <= 0 || vdisplay <= 0 || vrefresh <= 0) {
+    return NULL;
+  }
+
   char name[128];
   snprintf(name, sizeof name, "%dx%d_%d", hdisplay, vdisplay, vrefresh);
   XRRModeInfo *modeinfo = XRRAllocModeInfo(name, strlen(name));
+  if (modeinfo == NULL) {
+    return NULL;
+  }
 
 #ifdef _LIBCVT_H_
   struct libxcvt_mode_info *mode_info;
 
   // get screen mode from libxcvt, if available
   mode_info = libxcvt_gen_mode_info(hdisplay, vdisplay, vrefresh, false, false);
+  if (mode_info == NULL) {
+    XRRFreeModeInfo(modeinfo);
+    return NULL;
+  }
 
   modeinfo->width      = mode_info->hdisplay;
   modeinfo->height     = mode_info->vdisplay;
@@ -433,15 +476,31 @@ char *XGetScreenshot(int *w, int *h) {
   Window root = DefaultRootWindow(display);
 
   XWindowAttributes attr;
-  XGetWindowAttributes(display, root, &attr);
+  if (!XGetWindowAttributes(display, root, &attr) || attr.width <= 0 || attr.height <= 0) {
+    *w = 0;
+    *h = 0;
+    return NULL;
+  }
   int width = attr.width;
   int height = attr.height;
 
   XImage *ximage = XGetImage(display, root, 0, 0, width, height, AllPlanes, ZPixmap);
+  if (ximage == NULL) {
+    *w = 0;
+    *h = 0;
+    return NULL;
+  }
+
+  char *pixels = (char *)malloc((size_t)width * (size_t)height * 3);
+  if (pixels == NULL) {
+    XDestroyImage(ximage);
+    *w = 0;
+    *h = 0;
+    return NULL;
+  }
 
   *w = width;
   *h = height;
-  char *pixels = (char *)malloc(width * height * 3);
 
   for (int row = 0; row < height; row++) {
     for (int col = 0; col < width; col++) {

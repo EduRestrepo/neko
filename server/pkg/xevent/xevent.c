@@ -20,15 +20,19 @@ void XSetupErrorHandler() {
 
 void XEventLoop(char *name) {
   Display *display = XOpenDisplay(name);
+  if (display == NULL) {
+    return;
+  }
   Window root = DefaultRootWindow(display);
 
   int xfixes_event_base, xfixes_error_base;
   if (!XFixesQueryExtension(display, &xfixes_event_base, &xfixes_error_base)) {
+    XCloseDisplay(display);
     return;
   }
 
   // save last size id for fullscreen bug fix
-  SizeID last_size_id;
+  SizeID last_size_id = 0;
 
   Atom WM_WINDOW_ROLE = XInternAtom(display, "WM_WINDOW_ROLE", 1);
   Atom XA_CLIPBOARD = XInternAtom(display, "CLIPBOARD", 0);
@@ -64,14 +68,23 @@ void XEventLoop(char *name) {
     if (event.type == ConfigureNotify) {
       Window window = event.xconfigure.window;
 
-      char *name;
-      XFetchName(display, window, &name);
+      char *name = NULL;
+      if (!XFetchName(display, window, &name)) {
+        name = NULL;
+      }
 
-      XTextProperty role;
-      XGetTextProperty(display, window, &role, WM_WINDOW_ROLE);
+      XTextProperty role = {0};
+      if (!XGetTextProperty(display, window, &role, WM_WINDOW_ROLE)) {
+        role.value = NULL;
+      }
 
       goXEventConfigureNotify(display, window, name, role.value);
-      XFree(name);
+      if (name != NULL) {
+        XFree(name);
+      }
+      if (role.value != NULL) {
+        XFree(role.value);
+      }
       continue;
     }
 
@@ -98,7 +111,11 @@ void XEventLoop(char *name) {
           // get current size id
           Rotation current_rotation;
           XRRScreenConfiguration *conf = XRRGetScreenInfo(display, root);
+          if (conf == NULL) {
+            continue;
+          }
           SizeID current_size_id = XRRConfigCurrentConfiguration(conf, &current_rotation);
+          XRRFreeScreenConfigInfo(conf);
 
           // window just went fullscreen
           if (action == 1) {

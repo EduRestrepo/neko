@@ -9,8 +9,11 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+const maxJSONRequestBytes = 1 << 20 // 1 MiB
+
 func HttpJsonRequest(w http.ResponseWriter, r *http.Request, res any) error {
-	err := json.NewDecoder(r.Body).Decode(res)
+	body := http.MaxBytesReader(w, r.Body, maxJSONRequestBytes)
+	err := json.NewDecoder(body).Decode(res)
 
 	if err == nil {
 		return nil

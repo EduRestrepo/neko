@@ -6,7 +6,9 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/rs/zerolog"
@@ -65,20 +67,26 @@ func New(WebSocketManager types.WebSocketManager, ApiManager types.ApiManager, c
 	}))
 
 	batch := batchHandler{
-		Router:     router,
-		PathPrefix: "/api",
+		Router:       router,
+		ServerPrefix: config.PathPrefix,
+		PathPrefix:   "/api",
 		Excluded: []string{
 			"/api/batch", // do not allow batchception
 			"/api/ws",
+			"/api/login",
 		},
+		IsAuthenticated: ApiManager.IsAuthenticated,
 	}
 	router.Post("/api/batch", batch.Handle)
 
 	var staticHandler types.RouterHandler
 	if config.Static != "" {
-		fs := http.FileServer(http.Dir(config.Static))
+		staticRoot := filepath.Clean(config.Static)
+		fs := http.FileServer(http.Dir(staticRoot))
 		staticHandler = func(w http.ResponseWriter, r *http.Request) error {
-			_, err := os.Stat(config.Static + r.URL.Path)
+			cleanPath := path.Clean("/" + r.URL.Path)
+			fullPath := filepath.Join(staticRoot, filepath.FromSlash(cleanPath))
+			_, err := os.Stat(fullPath)
 			if err == nil {
 				fs.ServeHTTP(w, r)
 				return nil
@@ -132,8 +140,10 @@ func New(WebSocketManager types.WebSocketManager, ApiManager types.ApiManager, c
 		config: config,
 		router: router,
 		http: &http.Server{
-			Addr:    config.Bind,
-			Handler: router,
+			Addr:              config.Bind,
+			Handler:           router,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       120 * time.Second,
 		},
 	}
 }
@@ -159,5 +169,8 @@ func (manager *HttpManagerCtx) Start() {
 func (manager *HttpManagerCtx) Shutdown() error {
 	manager.logger.Info().Msg("shutdown")
 
-	return manager.http.Shutdown(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	return manager.http.Shutdown(ctx)
 }

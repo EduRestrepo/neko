@@ -2,6 +2,7 @@ package utils
 
 import (
 	"archive/zip"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -60,54 +61,68 @@ func Zip(source, zipPath string) error {
 	})
 }
 
+const maxUnzipFileBytes = 512 << 20 // 512 MiB per file
+
 func Unzip(zipPath, target string) error {
 	reader, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return err
 	}
+	defer reader.Close()
 
-	if err := os.MkdirAll(target, 0755); err != nil {
+	cleanTarget, err := filepath.Abs(target)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cleanTarget, 0755); err != nil {
 		return err
 	}
 
+	targetPrefix := cleanTarget + string(os.PathSeparator)
+
 	for _, file := range reader.File {
-		path := filepath.Join(target, file.Name)
+		destPath := filepath.Clean(filepath.Join(cleanTarget, file.Name))
+		if destPath != cleanTarget && !strings.HasPrefix(destPath, targetPrefix) {
+			return fmt.Errorf("illegal file path in zip archive: %s", file.Name)
+		}
+
 		if file.FileInfo().IsDir() {
-			if err := os.MkdirAll(path, file.Mode()); err != nil {
+			if err := os.MkdirAll(destPath, file.Mode()); err != nil {
 				return err
 			}
 			continue
 		}
 
+		if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
+			return err
+		}
+
 		fileReader, err := file.Open()
 		if err != nil {
-			if fileReader != nil {
-				fileReader.Close()
-			}
-
 			return err
 		}
 
-		targetFile, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, file.Mode())
+		targetFile, err := os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, file.Mode())
 		if err != nil {
 			fileReader.Close()
-
-			if targetFile != nil {
-				targetFile.Close()
-			}
-
 			return err
 		}
 
-		if _, err := io.Copy(targetFile, fileReader); err != nil {
-			fileReader.Close()
-			targetFile.Close()
-
-			return err
+		n, copyErr := io.Copy(targetFile, io.LimitReader(fileReader, maxUnzipFileBytes+1))
+		closeSrcErr := fileReader.Close()
+		closeDstErr := targetFile.Close()
+		if copyErr != nil {
+			return copyErr
 		}
-
-		fileReader.Close()
-		targetFile.Close()
+		if n > maxUnzipFileBytes {
+			return fmt.Errorf("zip entry %s exceeds maximum allowed size", file.Name)
+		}
+		if closeSrcErr != nil {
+			return closeSrcErr
+		}
+		if closeDstErr != nil {
+			return closeDstErr
+		}
 	}
 
 	return nil

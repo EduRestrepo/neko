@@ -48,9 +48,21 @@ func (m *Manager) openLinkHandler(w http.ResponseWriter, r *http.Request) error 
 		return utils.HttpForbidden("openinapp is disabled")
 	}
 
-	if !session.IsHost() && (!session.Profile().CanHost || !m.sessions.Settings().ImplicitHosting) {
-		return utils.HttpForbidden("only the host can open links")
+	if session.PrivateModeEnabled() {
+		return utils.HttpForbidden("private mode is enabled")
 	}
+
+	settings := m.sessions.Settings()
+	if !session.IsHost() {
+		if !session.Profile().CanHost || !settings.ImplicitHosting {
+			return utils.HttpForbidden("only the host can open links")
+		}
+		if settings.LockedControls && !session.Profile().IsAdmin {
+			return utils.HttpForbidden("controls are locked")
+		}
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 
 	var req Url
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -71,9 +83,13 @@ func (m *Manager) openLinkHandler(w http.ResponseWriter, r *http.Request) error 
 		return utils.HttpInternalServerError().Msg("open command is not configured")
 	}
 
-	if err := exec.Command(parts[0], append(parts[1:], parsedUrl.String())...).Start(); err != nil {
+	cmd := exec.Command(parts[0], append(parts[1:], parsedUrl.String())...)
+	if err := cmd.Start(); err != nil {
 		return utils.HttpInternalServerError().WithInternalErr(err).Msg("failed to start open command")
 	}
+	go func() {
+		_ = cmd.Wait()
+	}()
 
 	return utils.HttpSuccess(w, nil)
 }

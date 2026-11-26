@@ -77,19 +77,33 @@ func (h *MessageHandlerCtx) systemAdmin(session types.Session) error {
 }
 
 func (h *MessageHandlerCtx) systemLogs(session types.Session, payload *message.SystemLogs) error {
-	for _, msg := range *payload {
+	const maxLogEntries = 20
+	const maxMessageLen = 1024
+
+	entries := *payload
+	if len(entries) > maxLogEntries {
+		entries = entries[:maxLogEntries]
+	}
+
+	for _, msg := range entries {
 		level, _ := zerolog.ParseLevel(msg.Level)
 
 		if level < zerolog.DebugLevel || level > zerolog.ErrorLevel {
-			level = zerolog.NoLevel
+			level = zerolog.InfoLevel
 		}
 
-		// do not use handler logger context
-		log.WithLevel(level).
-			Fields(msg.Fields).
+		text := msg.Message
+		if len(text) > maxMessageLen {
+			text = text[:maxMessageLen]
+		}
+
+		ev := log.WithLevel(level).
 			Str("module", "client").
-			Str("session_id", session.ID()).
-			Msg(msg.Message)
+			Str("session_id", session.ID())
+		if len(msg.Fields) > 0 {
+			ev = ev.Interface("client_fields", msg.Fields)
+		}
+		ev.Msg(text)
 	}
 
 	return nil

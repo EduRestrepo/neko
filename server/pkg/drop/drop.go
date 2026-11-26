@@ -8,9 +8,9 @@ package drop
 import "C"
 
 import (
-	"unsafe"
-
+	"runtime"
 	"sync"
+	"unsafe"
 
 	"github.com/kataras/go-events"
 )
@@ -25,6 +25,9 @@ func init() {
 func OpenWindow(files []string) {
 	mu.Lock()
 	defer mu.Unlock()
+
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 
 	size := C.int(len(files))
 	urisUnsafe := C.dragUrisMake(size)

@@ -19,6 +19,7 @@ type SessionCtx struct {
 	token   string
 	logger  zerolog.Logger
 	manager *SessionManagerCtx
+	dataMu  sync.RWMutex
 	profile types.MemberProfile
 	state   types.SessionState
 
@@ -38,15 +39,28 @@ func (session *SessionCtx) ID() string {
 }
 
 func (session *SessionCtx) Profile() types.MemberProfile {
+	session.dataMu.RLock()
+	defer session.dataMu.RUnlock()
+
 	return session.profile
 }
 
+func (session *SessionCtx) setProfile(profile types.MemberProfile) types.MemberProfile {
+	session.dataMu.Lock()
+	defer session.dataMu.Unlock()
+
+	old := session.profile
+	session.profile = profile
+	return old
+}
+
 func (session *SessionCtx) profileChanged() {
-	if !session.profile.CanHost && session.IsHost() {
+	profile := session.Profile()
+	if !profile.CanHost && session.IsHost() {
 		session.ClearHost()
 	}
 
-	if !session.profile.CanConnect || !session.profile.CanLogin || !session.profile.CanWatch {
+	if !profile.CanConnect || !profile.CanLogin || !profile.CanWatch {
 		// The peer may have been removed if the user disconnected while
 		// waiting for the delayed teardown, or it may not have connected yet.
 		if webrtcPeer := session.GetWebRTCPeer(); webrtcPeer != nil {
@@ -54,7 +68,7 @@ func (session *SessionCtx) profileChanged() {
 		}
 	}
 
-	if (!session.profile.CanConnect || !session.profile.CanLogin) && session.state.IsConnected {
+	if (!profile.CanConnect || !profile.CanLogin) && session.State().IsConnected {
 		session.DestroyWebSocketPeer("profile changed")
 	}
 
@@ -65,6 +79,9 @@ func (session *SessionCtx) profileChanged() {
 }
 
 func (session *SessionCtx) State() types.SessionState {
+	session.dataMu.RLock()
+	defer session.dataMu.RUnlock()
+
 	return session.state
 }
 
@@ -85,11 +102,11 @@ func (session *SessionCtx) ClearHost() {
 }
 
 func (session *SessionCtx) PrivateModeEnabled() bool {
-	return session.manager.Settings().PrivateMode && !session.profile.IsAdmin
+	return session.manager.Settings().PrivateMode && !session.Profile().IsAdmin
 }
 
 func (session *SessionCtx) SetCursor(cursor types.Cursor) {
-	if session.manager.Settings().InactiveCursors && session.profile.SendsInactiveCursor {
+	if session.manager.Settings().InactiveCursors && session.Profile().SendsInactiveCursor {
 		session.manager.SetCursor(cursor, session)
 	}
 }
@@ -115,15 +132,18 @@ func (session *SessionCtx) ConnectWebSocketPeer(websocketPeer types.WebSocketPee
 
 	// a session replacing its peer is already counted, and disconnecting
 	// the replaced peer is ignored because it is no longer the current one
-	if !session.state.IsConnected {
-		session.manager.statsConnected(session.profile.IsAdmin)
-	}
-
-	// update state
 	now := time.Now()
+	session.dataMu.Lock()
+	wasConnected := session.state.IsConnected
+	isAdmin := session.profile.IsAdmin
 	session.state.IsConnected = true
 	session.state.ConnectedSince = &now
 	session.state.NotConnectedSince = nil
+	session.dataMu.Unlock()
+
+	if !wasConnected {
+		session.manager.statsConnected(isAdmin)
+	}
 
 	session.manager.emmiter.Emit("connected", session)
 
@@ -140,64 +160,69 @@ func (session *SessionCtx) ConnectWebSocketPeer(websocketPeer types.WebSocketPee
 //
 // If the peer is not the current peer or the peer is nil, it will be ignored.
 func (session *SessionCtx) DisconnectWebSocketPeer(websocketPeer types.WebSocketPeer, delayed bool) {
-	session.websocketMu.Lock()
-	isCurrentPeer := websocketPeer == session.websocketPeer && websocketPeer != nil
-	session.websocketMu.Unlock()
+	if delayed {
+		session.websocketMu.Lock()
+		isCurrentPeer := websocketPeer == session.websocketPeer && websocketPeer != nil
+		session.websocketMu.Unlock()
 
-	// ignore if not current peer
-	if !isCurrentPeer {
+		if !isCurrentPeer {
+			return
+		}
+
+		wsDelayedTimer := time.AfterFunc(wsDelayedDuration, func() {
+			session.DisconnectWebSocketPeer(websocketPeer, false)
+		})
+
+		session.wsDelayedMu.Lock()
+		if session.wsDelayedTimer != nil {
+			session.wsDelayedTimer.Stop()
+		}
+		session.wsDelayedTimer = wsDelayedTimer
+		session.wsDelayedMu.Unlock()
+
+		session.logger.Info().Msg("delayed websocket disconnected")
 		return
 	}
 
-	//
-	// ws delayed
-	//
+	// Atomically claim and clear the current peer so concurrent disconnects
+	// (e.g., delayed timer + DestroyWebSocketPeer) cannot double-disconnect.
+	session.websocketMu.Lock()
+	isCurrentPeer := websocketPeer == session.websocketPeer && websocketPeer != nil
+	if isCurrentPeer {
+		session.websocketPeer = nil
+	}
+	session.websocketMu.Unlock()
 
-	var wsDelayedTimer *time.Timer
-
-	if delayed {
-		wsDelayedTimer = time.AfterFunc(wsDelayedDuration, func() {
-			session.DisconnectWebSocketPeer(websocketPeer, false)
-		})
+	if !isCurrentPeer {
+		return
 	}
 
 	session.wsDelayedMu.Lock()
 	if session.wsDelayedTimer != nil {
 		session.wsDelayedTimer.Stop()
+		session.wsDelayedTimer = nil
 	}
-	session.wsDelayedTimer = wsDelayedTimer
 	session.wsDelayedMu.Unlock()
-
-	if delayed {
-		session.logger.Info().Msg("delayed websocket disconnected")
-		return
-	}
-
-	//
-	// not delayed
-	//
 
 	session.logger.Info().Msg("set websocket disconnected")
 
 	now := time.Now()
+	session.dataMu.Lock()
 	session.state.IsConnected = false
 	session.state.ConnectedSince = nil
 	session.state.NotConnectedSince = &now
+	isAdmin := session.profile.IsAdmin
+	isWatching := session.state.IsWatching
+	session.dataMu.Unlock()
 
-	session.manager.statsDisconnected(session.profile.IsAdmin, now)
+	session.manager.statsDisconnected(isAdmin, now)
 
 	session.manager.emmiter.Emit("disconnected", session)
-
-	session.websocketMu.Lock()
-	if websocketPeer == session.websocketPeer {
-		session.websocketPeer = nil
-	}
-	session.websocketMu.Unlock()
 
 	// A peer that never connected gets no ICE timeout and would keep its
 	// capture subscriptions, while a connected one is closed by its own
 	// connection state changes.
-	if webrtcPeer := session.GetWebRTCPeer(); webrtcPeer != nil && !session.state.IsWatching {
+	if webrtcPeer := session.GetWebRTCPeer(); webrtcPeer != nil && !isWatching {
 		webrtcPeer.Destroy()
 	}
 }
@@ -238,11 +263,12 @@ func (session *SessionCtx) Send(event string, payload any) {
 // Set webrtc peer and destroy the old one, if there is old one.
 func (session *SessionCtx) SetWebRTCPeer(webrtcPeer types.WebRTCPeer) {
 	session.webrtcMu.Lock()
-	session.webrtcPeer, webrtcPeer = webrtcPeer, session.webrtcPeer
+	oldPeer := session.webrtcPeer
+	session.webrtcPeer = webrtcPeer
 	session.webrtcMu.Unlock()
 
-	if webrtcPeer != nil && webrtcPeer != session.webrtcPeer {
-		webrtcPeer.Destroy()
+	if oldPeer != nil && oldPeer != webrtcPeer {
+		oldPeer.Destroy()
 	}
 }
 
@@ -266,14 +292,17 @@ func (session *SessionCtx) SetWebRTCConnected(webrtcPeer types.WebRTCPeer, conne
 		Msg("set webrtc connected")
 
 	// update state
+	now := time.Now()
+	session.dataMu.Lock()
 	session.state.IsWatching = connected
-	if now := time.Now(); connected {
+	if connected {
 		session.state.WatchingSince = &now
 		session.state.NotWatchingSince = nil
 	} else {
 		session.state.WatchingSince = nil
 		session.state.NotWatchingSince = &now
 	}
+	session.dataMu.Unlock()
 
 	session.manager.emmiter.Emit("state_changed", session)
 

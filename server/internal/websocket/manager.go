@@ -23,6 +23,9 @@ const (
 	// send pings to peer with this period - must be less than pongWait
 	pingPeriod = 10 * time.Second
 
+	// time allowed to read the next pong or message from the peer
+	pongWait = 30 * time.Second
+
 	// period for sending inactive cursor messages
 	inactiveCursorsPeriod = 750 * time.Millisecond
 
@@ -73,6 +76,7 @@ type WebSocketManagerCtx struct {
 	handler  *handler.MessageHandlerCtx
 	handlers []types.WebSocketHandler
 
+	inactiveCursorsMu       sync.Mutex
 	shutdownInactiveCursors chan struct{}
 }
 
@@ -324,6 +328,11 @@ func (manager *WebSocketManagerCtx) handle(connection *websocket.Conn, peer type
 	// and closing it is the only way to interrupt the blocking read below
 	defer connection.Close()
 
+	_ = connection.SetReadDeadline(time.Now().Add(pongWait))
+	connection.SetPongHandler(func(string) error {
+		return connection.SetReadDeadline(time.Now().Add(pongWait))
+	})
+
 	ticker := time.NewTicker(pingPeriod)
 	defer ticker.Stop()
 
@@ -337,6 +346,7 @@ func (manager *WebSocketManagerCtx) handle(connection *websocket.Conn, peer type
 				}
 				return
 			}
+			_ = connection.SetReadDeadline(time.Now().Add(pongWait))
 
 			select {
 			case bytes <- raw:
@@ -395,13 +405,17 @@ func (manager *WebSocketManagerCtx) handle(connection *websocket.Conn, peer type
 }
 
 func (manager *WebSocketManagerCtx) startInactiveCursors() {
+	manager.inactiveCursorsMu.Lock()
 	if manager.shutdownInactiveCursors != nil {
+		manager.inactiveCursorsMu.Unlock()
 		manager.logger.Warn().Msg("inactive cursors handler already running")
 		return
 	}
 
 	manager.logger.Info().Msg("starting inactive cursors handler")
-	manager.shutdownInactiveCursors = make(chan struct{})
+	stopCh := make(chan struct{})
+	manager.shutdownInactiveCursors = stopCh
+	manager.inactiveCursorsMu.Unlock()
 
 	manager.wg.Go(func() {
 		ticker := time.NewTicker(inactiveCursorsPeriod)
@@ -412,9 +426,8 @@ func (manager *WebSocketManagerCtx) startInactiveCursors() {
 
 		for {
 			select {
-			case <-manager.shutdownInactiveCursors:
+			case <-stopCh:
 				manager.logger.Info().Msg("stopping inactive cursors handler")
-				manager.shutdownInactiveCursors = nil
 
 				// remove last cursor entries and send empty message
 				_ = manager.sessions.PopCursors()
@@ -447,7 +460,12 @@ func (manager *WebSocketManagerCtx) startInactiveCursors() {
 }
 
 func (manager *WebSocketManagerCtx) stopInactiveCursors() {
-	if manager.shutdownInactiveCursors != nil {
-		close(manager.shutdownInactiveCursors)
+	manager.inactiveCursorsMu.Lock()
+	stopCh := manager.shutdownInactiveCursors
+	manager.shutdownInactiveCursors = nil
+	manager.inactiveCursorsMu.Unlock()
+
+	if stopCh != nil {
+		close(stopCh)
 	}
 }

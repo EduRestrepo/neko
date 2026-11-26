@@ -18,6 +18,7 @@
 
 typedef struct GstPipelineCtx {
   int pipelineId;
+  guint busWatchId;
   GstElement *pipeline;
   GstElement *appsink;
   GstElement *appsrc;

@@ -72,11 +72,11 @@ func (h *RoomHandler) screenShotGet(w http.ResponseWriter, r *http.Request) erro
 func (h *RoomHandler) screenCastGet(w http.ResponseWriter, r *http.Request) error {
 	// display fallback image when private mode is enabled even if screencast is not
 	if session, ok := auth.GetSession(r); ok && session.PrivateModeEnabled() {
-		if h.privateModeImage != nil {
+		if img := h.getPrivateModeImage(); img != nil {
 			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 			w.Header().Set("Content-Type", "image/jpeg")
 
-			_, err := w.Write(h.privateModeImage)
+			_, err := w.Write(img)
 			return err
 		}
 

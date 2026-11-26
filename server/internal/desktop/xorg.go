@@ -1,14 +1,18 @@
 package desktop
 
 import (
+	"fmt"
 	"image"
 	"os/exec"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/m1k1o/neko/server/pkg/types"
 	"github.com/m1k1o/neko/server/pkg/xorg"
 )
+
+var validXkbValue = regexp.MustCompile(`^[a-zA-Z0-9_,+-]*$`)
 
 func (manager *DesktopManagerCtx) Move(x, y int) {
 	xorg.Move(x, y)
@@ -108,7 +112,13 @@ func (manager *DesktopManagerCtx) GetScreenSize() types.ScreenSize {
 }
 
 func (manager *DesktopManagerCtx) SetKeyboardMap(kbd types.KeyboardMap) error {
-	// TOOD: Use native API.
+	if strings.HasPrefix(kbd.Layout, "-") || !validXkbValue.MatchString(kbd.Layout) {
+		return fmt.Errorf("invalid keyboard layout %q", kbd.Layout)
+	}
+	if strings.HasPrefix(kbd.Variant, "-") || !validXkbValue.MatchString(kbd.Variant) {
+		return fmt.Errorf("invalid keyboard variant %q", kbd.Variant)
+	}
+	// TODO: Use native API.
 	cmd := exec.Command("setxkbmap", "-layout", kbd.Layout, "-variant", kbd.Variant)
 	_, err := cmd.Output()
 	return err

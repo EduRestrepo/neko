@@ -33,9 +33,9 @@ func New(sessions types.SessionManager, config *config.Member) *MemberManagerCtx
 	case "oauth":
 		manager.provider = oauth.New()
 	case "noauth":
-		fallthrough
-	default:
 		manager.provider = noauth.New()
+	default:
+		manager.logger.Panic().Str("provider", config.Provider).Msg("unknown member provider")
 	}
 
 	return manager
@@ -139,7 +139,7 @@ func (manager *MemberManagerCtx) Login(username string, password string) (types.
 	manager.loginMu.Lock()
 	defer manager.loginMu.Unlock()
 
-	id, profile, err := manager.provider.Authenticate(username, password)
+	id, profile, err := manager.Authenticate(username, password)
 	if err != nil {
 		return nil, "", err
 	}

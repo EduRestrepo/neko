@@ -1,6 +1,7 @@
 package multiuser
 
 import (
+	"crypto/subtle"
 	"errors"
 
 	"github.com/m1k1o/neko/server/pkg/types"
@@ -36,7 +37,7 @@ func (provider *MemberProviderCtx) Authenticate(username string, password string
 	id := utils.SafeID(username) + "-" + token
 
 	// if logged in as administrator
-	if provider.config.AdminPassword == password {
+	if subtle.ConstantTimeCompare([]byte(provider.config.AdminPassword), []byte(password)) == 1 {
 		profile := provider.config.AdminProfile
 		if profile.Name == "" {
 			profile.Name = username
@@ -45,7 +46,7 @@ func (provider *MemberProviderCtx) Authenticate(username string, password string
 	}
 
 	// if logged in as user
-	if provider.config.UserPassword == password {
+	if subtle.ConstantTimeCompare([]byte(provider.config.UserPassword), []byte(password)) == 1 {
 		profile := provider.config.UserProfile
 		if profile.Name == "" {
 			profile.Name = username

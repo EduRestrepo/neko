@@ -95,7 +95,7 @@ func (api *ApiManagerCtx) OAuthCallback(w http.ResponseWriter, r *http.Request) 
 	if !api.oauth.stateCookieMatches(r, stateToken) {
 		return utils.HttpBadRequest("OAuth state is invalid or expired")
 	}
-	api.oauth.clearStateCookie(w, stateToken)
+	api.oauth.clearStateCookie(w, r, stateToken)
 
 	if providerError := r.URL.Query().Get("error"); providerError != "" {
 		return utils.HttpUnauthorized("OAuth authorization was declined").WithInternalMsg(providerError)
@@ -154,12 +154,17 @@ func (handler *oauthHandler) stateCookieMatches(r *http.Request, stateToken stri
 	return subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(stateToken)) == 1
 }
 
-func (handler *oauthHandler) clearStateCookie(w http.ResponseWriter, stateToken string) {
+func (handler *oauthHandler) clearStateCookie(w http.ResponseWriter, r *http.Request, stateToken string) {
+	secure := r.TLS != nil
+	if handler.trustProxy && strings.EqualFold(forwardedHeaderValue(r.Header.Get("X-Forwarded-Proto")), "https") {
+		secure = true
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     oauthStateCookieName(stateToken),
 		Path:     "/",
 		MaxAge:   -1,
 		Expires:  time.Unix(1, 0),
+		Secure:   secure,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})

@@ -16,9 +16,13 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/m1k1o/neko/server/pkg/types"
+	"github.com/m1k1o/neko/server/pkg/utils"
 )
 
-const StateLifetime = 10 * time.Minute
+const (
+	StateLifetime = 10 * time.Minute
+	maxStates     = 1024
+)
 
 type state struct {
 	verifier, redirectURL string
@@ -199,7 +203,7 @@ func (service *Service) Complete(ctx context.Context, stateToken, code string) (
 		return nil, "", types.ErrSessionLoginsLocked
 	}
 
-	id := "oauth:" + subject
+	id := "oauth:" + utils.SafeID(subject)
 	if session, ok := service.sessions.Get(id); ok {
 		if session.State().IsConnected {
 			return nil, "", types.ErrSessionAlreadyConnected
@@ -233,14 +237,16 @@ type discovery struct {
 
 func (service *Service) resolveConfig(ctx context.Context) (Config, error) {
 	service.mu.Lock()
-	defer service.mu.Unlock()
-
 	if service.config.IssuerURL == "" || service.issuerResolved {
-		return service.config, nil
+		cfg := service.config
+		service.mu.Unlock()
+		return cfg, nil
 	}
+	issuerURL := service.config.IssuerURL
+	service.mu.Unlock()
 
-	issuer, err := url.Parse(service.config.IssuerURL)
-	if err != nil || !absoluteURL(service.config.IssuerURL) {
+	issuer, err := url.Parse(issuerURL)
+	if err != nil || !absoluteURL(issuerURL) {
 		return Config{}, errors.New("OAuth issuer URL must be an absolute HTTP(S) URL")
 	}
 	issuer.Path = strings.TrimSuffix(issuer.Path, "/") + "/.well-known/openid-configuration"
@@ -268,7 +274,7 @@ func (service *Service) resolveConfig(ctx context.Context) (Config, error) {
 		return Config{}, err
 	}
 
-	if metadata.Issuer != service.config.IssuerURL {
+	if metadata.Issuer != issuerURL {
 		return Config{}, errors.New("issuer discovery response issuer does not match configured issuer")
 	}
 
@@ -282,10 +288,15 @@ func (service *Service) resolveConfig(ctx context.Context) (Config, error) {
 		}
 	}
 
-	service.config.AuthorizationURL = metadata.AuthorizationEndpoint
-	service.config.TokenURL = metadata.TokenEndpoint
-	service.config.UserInfoURL = metadata.UserInfoEndpoint
-	service.issuerResolved = true
+	service.mu.Lock()
+	defer service.mu.Unlock()
+
+	if !service.issuerResolved {
+		service.config.AuthorizationURL = metadata.AuthorizationEndpoint
+		service.config.TokenURL = metadata.TokenEndpoint
+		service.config.UserInfoURL = metadata.UserInfoEndpoint
+		service.issuerResolved = true
+	}
 
 	return service.config, nil
 }
@@ -364,10 +375,26 @@ func (service *Service) storeState(value, verifier, redirectURL string) {
 	defer service.mu.Unlock()
 
 	now := time.Now()
-	for key, value := range service.states {
-		if now.After(value.expires) {
+	for key, entry := range service.states {
+		if now.After(entry.expires) {
 			delete(service.states, key)
 		}
+	}
+
+	// evict oldest entries if map exceeds bound
+	for len(service.states) >= maxStates {
+		var oldestKey string
+		var oldestTime time.Time
+		for key, entry := range service.states {
+			if oldestKey == "" || entry.expires.Before(oldestTime) {
+				oldestKey = key
+				oldestTime = entry.expires
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(service.states, oldestKey)
 	}
 
 	service.states[value] = state{verifier, redirectURL, now.Add(StateLifetime)}

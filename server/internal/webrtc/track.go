@@ -88,7 +88,11 @@ func (t *Track) rtcpReader(sender *webrtc.RTPSender) {
 		}
 
 		if t.rtcpCh != nil {
-			t.rtcpCh <- packets
+			select {
+			case t.rtcpCh <- packets:
+			case <-t.done:
+				return
+			}
 		}
 	}
 }

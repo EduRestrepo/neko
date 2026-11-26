@@ -14,6 +14,7 @@ type SessionCookie struct {
 	Expiration time.Duration
 	Secure     bool
 	HTTPOnly   bool
+	SameSite   string
 	Domain     string
 	Path       string
 }
@@ -111,6 +112,11 @@ func (Session) Init(cmd *cobra.Command) error {
 		return err
 	}
 
+	cmd.PersistentFlags().String("session.cookie.same_site", "lax", "SameSite attribute for session cookies (lax, strict, none)")
+	if err := viper.BindPFlag("session.cookie.same_site", cmd.PersistentFlags().Lookup("session.cookie.same_site")); err != nil {
+		return err
+	}
+
 	cmd.PersistentFlags().String("session.cookie.domain", "", "domain of the cookie")
 	if err := viper.BindPFlag("session.cookie.domain", cmd.PersistentFlags().Lookup("session.cookie.domain")); err != nil {
 		return err
@@ -166,6 +172,7 @@ func (s *Session) Set() {
 	s.Cookie.Expiration = viper.GetDuration("session.cookie.expiration")
 	s.Cookie.Secure = viper.GetBool("session.cookie.secure")
 	s.Cookie.HTTPOnly = viper.GetBool("session.cookie.http_only")
+	s.Cookie.SameSite = viper.GetString("session.cookie.same_site")
 	s.Cookie.Domain = viper.GetString("session.cookie.domain")
 	s.Cookie.Path = viper.GetString("session.cookie.path")
 }

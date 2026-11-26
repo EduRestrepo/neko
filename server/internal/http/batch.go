@@ -2,14 +2,24 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
+	"path"
 	"slices"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/m1k1o/neko/server/pkg/types"
 	"github.com/m1k1o/neko/server/pkg/utils"
+)
+
+const (
+	maxBatchBodyBytes = 1 << 20 // 1 MiB
+	maxBatchRequests  = 32
 )
 
 type BatchRequest struct {
@@ -32,15 +42,27 @@ func (b *BatchResponse) Error(httpErr *utils.HTTPError) (err error) {
 }
 
 type batchHandler struct {
-	Router     types.Router
-	PathPrefix string
-	Excluded   []string
+	Router          types.Router
+	ServerPrefix    string
+	PathPrefix      string
+	Excluded        []string
+	IsAuthenticated func(*http.Request) bool
 }
 
 func (b *batchHandler) Handle(w http.ResponseWriter, r *http.Request) error {
+	if b.IsAuthenticated != nil && !b.IsAuthenticated(r) {
+		return utils.HttpUnauthorized("authentication required")
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxBatchBodyBytes)
+
 	var requests []BatchRequest
 	if err := json.NewDecoder(r.Body).Decode(&requests); err != nil {
-		return err
+		return utils.HttpBadRequest("unable to parse batch request").WithInternalErr(err)
+	}
+
+	if len(requests) > maxBatchRequests {
+		return utils.HttpBadRequest("too many requests in batch")
 	}
 
 	responses := make([]BatchResponse, len(requests))
@@ -50,22 +72,47 @@ func (b *batchHandler) Handle(w http.ResponseWriter, r *http.Request) error {
 			Method: request.Method,
 		}
 
-		if !strings.HasPrefix(request.Path, b.PathPrefix) {
+		parsed, err := url.Parse(request.Path)
+		if err != nil || parsed.Scheme != "" || parsed.Host != "" {
+			res.Error(utils.HttpBadRequest("invalid request path"))
+			responses[i] = res
+			continue
+		}
+
+		if strings.Contains(parsed.Path, "..") {
 			res.Error(utils.HttpBadRequest("this path is not allowed in batch requests"))
 			responses[i] = res
 			continue
 		}
 
-		if slices.Contains(b.Excluded, request.Path) {
+		cleanPath := path.Clean(parsed.Path)
+		if cleanPath != b.PathPrefix && !strings.HasPrefix(cleanPath, b.PathPrefix+"/") {
+			res.Error(utils.HttpBadRequest("this path is not allowed in batch requests"))
+			responses[i] = res
+			continue
+		}
+
+		if slices.Contains(b.Excluded, cleanPath) {
 			res.Error(utils.HttpBadRequest("this path is excluded from batch requests"))
 			responses[i] = res
 			continue
 		}
 
-		// prepare request
-		req, err := http.NewRequest(request.Method, request.Path, bytes.NewBuffer(request.Body))
+		targetURL := cleanPath
+		if b.ServerPrefix != "" && b.ServerPrefix != "/" {
+			targetURL = strings.TrimSuffix(b.ServerPrefix, "/") + cleanPath
+		}
+		if parsed.RawQuery != "" {
+			targetURL += "?" + parsed.RawQuery
+		}
+
+		// prepare request with a fresh chi route context while preserving cancellation
+		subCtx := context.WithValue(r.Context(), chi.RouteCtxKey, nil)
+		req, err := http.NewRequestWithContext(subCtx, request.Method, targetURL, bytes.NewBuffer(request.Body))
 		if err != nil {
-			return err
+			res.Error(utils.HttpBadRequest("invalid sub-request"))
+			responses[i] = res
+			continue
 		}
 
 		// copy headers
@@ -85,11 +132,20 @@ func (b *batchHandler) Handle(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 
+		var rawBody json.RawMessage
+		if len(bytes.TrimSpace(body)) > 0 {
+			if json.Valid(body) {
+				rawBody = body
+			} else if encoded, marshalErr := json.Marshal(string(body)); marshalErr == nil {
+				rawBody = encoded
+			}
+		}
+
 		// write response
 		responses[i] = BatchResponse{
 			Path:   request.Path,
 			Method: request.Method,
-			Body:   body,
+			Body:   rawBody,
 			Status: rr.Code,
 		}
 	}

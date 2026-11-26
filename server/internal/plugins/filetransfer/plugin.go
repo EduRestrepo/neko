@@ -31,5 +31,8 @@ func (p *Plugin) Start(m types.PluginManagers) error {
 }
 
 func (p *Plugin) Shutdown() error {
+	if p.manager == nil {
+		return nil
+	}
 	return p.manager.Shutdown()
 }

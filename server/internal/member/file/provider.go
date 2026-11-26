@@ -2,12 +2,16 @@ package file
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"io"
 	"maps"
 	"os"
 	"slices"
+	"strings"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/m1k1o/neko/server/pkg/types"
 )
@@ -28,10 +32,29 @@ func (provider *MemberProviderCtx) hash(password string) string {
 		return password
 	}
 
-	sha256 := sha256.New()
-	sha256.Write([]byte(password))
-	hashedPassword := sha256.Sum(nil)
-	return base64.StdEncoding.EncodeToString(hashedPassword)
+	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err == nil {
+		return string(hashed)
+	}
+
+	// fallback only if password exceeds bcrypt's 72-byte limit
+	sum := sha256.Sum256([]byte(password))
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
+func (provider *MemberProviderCtx) checkPassword(stored, password string) bool {
+	if !provider.config.Hash {
+		return subtle.ConstantTimeCompare([]byte(stored), []byte(password)) == 1
+	}
+
+	if strings.HasPrefix(stored, "$2a$") || strings.HasPrefix(stored, "$2b$") || strings.HasPrefix(stored, "$2y$") {
+		return bcrypt.CompareHashAndPassword([]byte(stored), []byte(password)) == nil
+	}
+
+	// backwards-compatible verification for legacy unsalted SHA-256 hashes
+	sum := sha256.Sum256([]byte(password))
+	legacy := base64.StdEncoding.EncodeToString(sum[:])
+	return subtle.ConstantTimeCompare([]byte(stored), []byte(legacy)) == 1
 }
 
 func (provider *MemberProviderCtx) Connect() error {
@@ -51,7 +74,7 @@ func (provider *MemberProviderCtx) Authenticate(username string, password string
 		return "", types.MemberProfile{}, err
 	}
 
-	if entry.Password != provider.hash(password) {
+	if !provider.checkPassword(entry.Password, password) {
 		return "", types.MemberProfile{}, types.ErrMemberInvalidPassword
 	}
 
@@ -157,10 +180,11 @@ func (provider *MemberProviderCtx) Delete(id string) error {
 }
 
 func (provider *MemberProviderCtx) deserialize() (map[string]MemberEntry, error) {
-	file, err := os.OpenFile(provider.config.Path, os.O_RDONLY|os.O_CREATE, os.ModePerm)
+	file, err := os.OpenFile(provider.config.Path, os.O_RDONLY|os.O_CREATE, 0600)
 	if err != nil {
 		return nil, err
 	}
+	defer file.Close()
 
 	raw, err := io.ReadAll(file)
 	if err != nil {
@@ -199,5 +223,5 @@ func (provider *MemberProviderCtx) serialize(data map[string]MemberEntry) error 
 		return err
 	}
 
-	return os.WriteFile(provider.config.Path, raw, os.ModePerm)
+	return os.WriteFile(provider.config.Path, raw, 0600)
 }

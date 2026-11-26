@@ -200,11 +200,17 @@ func (manager *ScreencastManagerCtx) createPipeline() error {
 	select {
 	case image, ok := <-manager.pipeline.Sample():
 		if !ok {
+			manager.pipeline.Destroy()
+			manager.pipeline = nil
+			manager.pipelinesActive.Set(0)
 			return errors.New("unable to get first image")
 		} else {
 			manager.setImage(image)
 		}
 	case <-time.After(1 * time.Second):
+		manager.pipeline.Destroy()
+		manager.pipeline = nil
+		manager.pipelinesActive.Set(0)
 		return errors.New("timeouted while waiting for first image")
 	}
 

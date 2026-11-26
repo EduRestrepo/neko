@@ -2,23 +2,61 @@ package room
 
 import (
 	"io"
+	"mime/multipart"
 	"net/http"
 	"os"
-	"path"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/m1k1o/neko/server/pkg/utils"
 )
 
-// TODO: Extract file uploading to custom utility.
+// maximum upload size
+const (
+	multipartFormMaxMemory = 32 << 20
+	maxRoomUploadBodyBytes = 512 << 20 // 512 MiB
+)
 
-// maximum upload size of 32 MB
-const multipartFormMaxMemory = 32 << 20
+func saveUploadedFile(dir string, reqFile *multipart.FileHeader) (string, error) {
+	cleanName := filepath.Base(filepath.Clean(reqFile.Filename))
+	if cleanName == "" || cleanName == "." || cleanName == ".." || strings.ContainsAny(cleanName, "/\\\x00") {
+		return "", utils.HttpBadRequest("invalid uploaded filename")
+	}
+
+	dstPath := filepath.Join(dir, cleanName)
+
+	srcFile, err := reqFile.Open()
+	if err != nil {
+		return "", utils.HttpInternalServerError().
+			WithInternalErr(err).
+			WithInternalMsg("unable to open uploaded file")
+	}
+	defer srcFile.Close()
+
+	dstFile, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return "", utils.HttpInternalServerError().
+			WithInternalErr(err).
+			WithInternalMsg("unable to open destination file")
+	}
+	defer dstFile.Close()
+
+	if _, err = io.Copy(dstFile, srcFile); err != nil {
+		return "", utils.HttpInternalServerError().
+			WithInternalErr(err).
+			WithInternalMsg("unable to copy uploaded file to destination file")
+	}
+
+	return dstPath, nil
+}
 
 func (h *RoomHandler) uploadDrop(w http.ResponseWriter, r *http.Request) error {
 	if !h.desktop.IsUploadDropEnabled() {
 		return utils.HttpBadRequest("upload drop is disabled")
 	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxRoomUploadBodyBytes)
 
 	err := r.ParseMultipartForm(multipartFormMaxMemory)
 	if err != nil {
@@ -50,39 +88,18 @@ func (h *RoomHandler) uploadDrop(w http.ResponseWriter, r *http.Request) error {
 			WithInternalMsg("unable to create temporary directory")
 	}
 
-	files := []string{}
+	files := make([]string, 0, len(req_files))
 	for _, req_file := range req_files {
-		path := path.Join(dir, req_file.Filename)
-
-		srcFile, err := req_file.Open()
+		dstPath, err := saveUploadedFile(dir, req_file)
 		if err != nil {
-			return utils.HttpInternalServerError().
-				WithInternalErr(err).
-				WithInternalMsg("unable to open uploaded file")
+			_ = os.RemoveAll(dir)
+			return err
 		}
-
-		defer srcFile.Close()
-
-		dstFile, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if err != nil {
-			return utils.HttpInternalServerError().
-				WithInternalErr(err).
-				WithInternalMsg("unable to open destination file")
-		}
-
-		defer dstFile.Close()
-
-		_, err = io.Copy(dstFile, srcFile)
-		if err != nil {
-			return utils.HttpInternalServerError().
-				WithInternalErr(err).
-				WithInternalMsg("unable to copy uploaded file to destination file")
-		}
-
-		files = append(files, path)
+		files = append(files, dstPath)
 	}
 
 	if !h.desktop.DropFiles(X, Y, files) {
+		_ = os.RemoveAll(dir)
 		return utils.HttpInternalServerError().
 			WithInternalMsg("unable to drop files")
 	}
@@ -94,6 +111,8 @@ func (h *RoomHandler) uploadDialogPost(w http.ResponseWriter, r *http.Request) e
 	if !h.desktop.IsFileChooserDialogEnabled() {
 		return utils.HttpBadRequest("file chooser dialog is disabled")
 	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxRoomUploadBodyBytes)
 
 	err := r.ParseMultipartForm(multipartFormMaxMemory)
 	if err != nil {
@@ -120,35 +139,14 @@ func (h *RoomHandler) uploadDialogPost(w http.ResponseWriter, r *http.Request) e
 	}
 
 	for _, req_file := range req_files {
-		path := path.Join(dir, req_file.Filename)
-
-		srcFile, err := req_file.Open()
-		if err != nil {
-			return utils.HttpInternalServerError().
-				WithInternalErr(err).
-				WithInternalMsg("unable to open uploaded file")
-		}
-
-		defer srcFile.Close()
-
-		dstFile, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if err != nil {
-			return utils.HttpInternalServerError().
-				WithInternalErr(err).
-				WithInternalMsg("unable to open destination file")
-		}
-
-		defer dstFile.Close()
-
-		_, err = io.Copy(dstFile, srcFile)
-		if err != nil {
-			return utils.HttpInternalServerError().
-				WithInternalErr(err).
-				WithInternalMsg("unable to copy uploaded file to destination file")
+		if _, err := saveUploadedFile(dir, req_file); err != nil {
+			_ = os.RemoveAll(dir)
+			return err
 		}
 	}
 
 	if err := h.desktop.HandleFileChooserDialog(dir); err != nil {
+		_ = os.RemoveAll(dir)
 		return utils.HttpInternalServerError().
 			WithInternalErr(err).
 			WithInternalMsg("unable to handle file chooser dialog")

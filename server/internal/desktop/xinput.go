@@ -3,6 +3,9 @@ package desktop
 import "github.com/m1k1o/neko/server/pkg/xinput"
 
 func (manager *DesktopManagerCtx) inputRelToAbs(x, y int) (int, int) {
+	if manager.screenSize.Width <= 0 || manager.screenSize.Height <= 0 {
+		return 0, 0
+	}
 	return (x * xinput.AbsX) / manager.screenSize.Width, (y * xinput.AbsY) / manager.screenSize.Height
 }
 

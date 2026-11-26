@@ -80,7 +80,27 @@ type WebRTCManagerCtx struct {
 
 	nat1to1 *nat1to1Resolver
 
+	mediaMu          sync.Mutex
 	camStop, micStop *func()
+}
+
+func redactICEServers(servers []types.ICEServer) []types.ICEServer {
+	out := make([]types.ICEServer, len(servers))
+	for i, s := range servers {
+		if s.Credential != "" {
+			s.Credential = "REDACTED"
+		}
+		if s.Secret != "" {
+			s.Secret = "REDACTED"
+		}
+		if s.Cloudflare != nil && s.Cloudflare.APIToken != "" {
+			cf := *s.Cloudflare
+			cf.APIToken = "REDACTED"
+			s.Cloudflare = &cf
+		}
+		out[i] = s
+	}
+	return out
 }
 
 func (manager *WebRTCManagerCtx) Start() {
@@ -124,8 +144,8 @@ func (manager *WebRTCManagerCtx) Start() {
 	manager.logger.Info().
 		Bool("icelite", manager.config.ICELite).
 		Bool("icetrickle", manager.config.ICETrickle).
-		Interface("iceservers-frontend", manager.config.ICEServersFrontend).
-		Interface("iceservers-backend", manager.config.ICEServersBackend).
+		Interface("iceservers-frontend", redactICEServers(manager.config.ICEServersFrontend)).
+		Interface("iceservers-backend", redactICEServers(manager.config.ICEServersBackend)).
 		Str("nat1to1", strings.Join(manager.config.NAT1To1IPs, ",")).
 		Str("epr", fmt.Sprintf("%d-%d", manager.config.EphemeralMin, manager.config.EphemeralMax)).
 		Int("tcpmux", manager.config.TCPMux).
@@ -139,7 +159,23 @@ func (manager *WebRTCManagerCtx) Shutdown() error {
 	manager.curImage.Shutdown()
 	manager.curPosition.Shutdown()
 
+	if manager.tcpMux != nil {
+		if err := manager.tcpMux.Close(); err != nil {
+			manager.logger.Warn().Err(err).Msg("failed to close ice tcp mux")
+		}
+	}
+
+	if manager.udpMux != nil {
+		if err := manager.udpMux.Close(); err != nil {
+			manager.logger.Warn().Err(err).Msg("failed to close ice udp mux")
+		}
+	}
+
 	return nil
+}
+
+func (manager *WebRTCManagerCtx) RemoveSessionMetrics(sessionID string) {
+	manager.metrics.removeBySession(sessionID)
 }
 
 func (manager *WebRTCManagerCtx) ICEServers(session types.Session) []types.ICEServer {
@@ -278,7 +314,10 @@ func (manager *WebRTCManagerCtx) newPeerConnection(logger zerolog.Logger, config
 
 	// create new peer connection
 	connection, err := api.NewPeerConnection(configuration)
-	return connection, <-estimatorChan, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return connection, <-estimatorChan, nil
 }
 
 func (manager *WebRTCManagerCtx) CreatePeer(session types.Session) (*webrtc.SessionDescription, types.WebRTCPeer, error) {
@@ -325,6 +364,7 @@ func (manager *WebRTCManagerCtx) CreatePeer(session types.Session) (*webrtc.Sess
 	// audio track
 	audioTrack, err := NewTrack(logger, audioCodec, connection)
 	if err != nil {
+		_ = connection.Close()
 		return nil, nil, err
 	}
 
@@ -334,6 +374,8 @@ func (manager *WebRTCManagerCtx) CreatePeer(session types.Session) (*webrtc.Sess
 	// set stream for audio track
 	_, err = audioTrack.SetStream(audio)
 	if err != nil {
+		audioTrack.Shutdown()
+		_ = connection.Close()
 		return nil, nil, err
 	}
 
@@ -341,6 +383,8 @@ func (manager *WebRTCManagerCtx) CreatePeer(session types.Session) (*webrtc.Sess
 	videoRtcp := make(chan []rtcp.Packet, 1)
 	videoTrack, err := NewTrack(logger, videoCodec, connection, WithRtcpChan(videoRtcp))
 	if err != nil {
+		audioTrack.Shutdown()
+		_ = connection.Close()
 		return nil, nil, err
 	}
 
@@ -352,6 +396,9 @@ func (manager *WebRTCManagerCtx) CreatePeer(session types.Session) (*webrtc.Sess
 
 	dataChannel, err := connection.CreateDataChannel("data", nil)
 	if err != nil {
+		audioTrack.Shutdown()
+		videoTrack.Shutdown()
+		_ = connection.Close()
 		return nil, nil, err
 	}
 
@@ -411,16 +458,13 @@ func (manager *WebRTCManagerCtx) CreatePeer(session types.Session) (*webrtc.Sess
 
 		var srcManager types.StreamSrcManager
 
-		stopped := false
+		var stopOnce sync.Once
 		stopFn := func() {
-			if stopped {
-				return
-			}
-
-			stopped = true
-			err := receiver.Stop()
-			srcManager.Stop()
-			logger.Err(err).Msg("remote track stopped")
+			stopOnce.Do(func() {
+				err := receiver.Stop()
+				srcManager.Stop()
+				logger.Err(err).Msg("remote track stopped")
+			})
 		}
 
 		if track.Kind() == webrtc.RTPCodecTypeAudio {
@@ -428,19 +472,25 @@ func (manager *WebRTCManagerCtx) CreatePeer(session types.Session) (*webrtc.Sess
 			srcManager = manager.capture.Microphone()
 			defer stopFn()
 
-			if manager.micStop != nil {
-				(*manager.micStop)()
-			}
+			manager.mediaMu.Lock()
+			prev := manager.micStop
 			manager.micStop = &stopFn
+			manager.mediaMu.Unlock()
+			if prev != nil {
+				(*prev)()
+			}
 		} else if track.Kind() == webrtc.RTPCodecTypeVideo {
 			// video -> webcam
 			srcManager = manager.capture.Webcam()
 			defer stopFn()
 
-			if manager.camStop != nil {
-				(*manager.camStop)()
-			}
+			manager.mediaMu.Lock()
+			prev := manager.camStop
 			manager.camStop = &stopFn
+			manager.mediaMu.Unlock()
+			if prev != nil {
+				(*prev)()
+			}
 		} else {
 			err := receiver.Stop()
 			logger.Warn().Err(err).Msg("remote track with unsupported codec type")
@@ -501,6 +551,7 @@ func (manager *WebRTCManagerCtx) CreatePeer(session types.Session) (*webrtc.Sess
 	})
 
 	var once sync.Once
+	peerDone := make(chan struct{})
 	connection.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		switch state {
 		case webrtc.PeerConnectionStateConnected:
@@ -517,7 +568,7 @@ func (manager *WebRTCManagerCtx) CreatePeer(session types.Session) (*webrtc.Sess
 				//
 				audioTrack.Shutdown()
 				videoTrack.Shutdown()
-				close(videoRtcp)
+				close(peerDone)
 			})
 		}
 
@@ -562,6 +613,7 @@ func (manager *WebRTCManagerCtx) CreatePeer(session types.Session) (*webrtc.Sess
 
 	offer, err := peer.CreateOffer(false)
 	if err != nil {
+		peer.Destroy()
 		return nil, nil, err
 	}
 
@@ -590,7 +642,7 @@ func (manager *WebRTCManagerCtx) CreatePeer(session types.Session) (*webrtc.Sess
 	})
 
 	// start metrics collectors
-	go metrics.rtcpReceiver(videoRtcp)
+	go metrics.rtcpReceiver(videoRtcp, peerDone)
 	go metrics.connectionStats(connection)
 
 	// start estimator reader

@@ -1,12 +1,15 @@
 package websocket
 
 import (
+	"sync"
+
 	"github.com/m1k1o/neko/server/pkg/types"
 	"github.com/m1k1o/neko/server/pkg/types/event"
 	"github.com/m1k1o/neko/server/pkg/types/message"
 )
 
 func (manager *WebSocketManagerCtx) fileChooserDialogEvents() {
+	var activeMu sync.Mutex
 	var activeSession types.Session
 
 	// when dialog opens, everyone should be notified.
@@ -20,7 +23,9 @@ func (manager *WebSocketManagerCtx) fileChooserDialogEvents() {
 			return
 		}
 
+		activeMu.Lock()
 		activeSession = host
+		activeMu.Unlock()
 
 		go manager.sessions.Broadcast(
 			event.FILE_CHOOSER_DIALOG_OPENED,
@@ -33,16 +38,21 @@ func (manager *WebSocketManagerCtx) fileChooserDialogEvents() {
 	manager.desktop.OnFileChooserDialogClosed(func() {
 		manager.logger.Info().Msg("file chooser dialog closed")
 
+		activeMu.Lock()
 		activeSession = nil
+		activeMu.Unlock()
 
 		go manager.sessions.Broadcast(
 			event.FILE_CHOOSER_DIALOG_CLOSED,
 			message.SessionID{})
 	})
 
-	// when new user joins, and someone holds dialog, he shouldd be notified about it.
+	// when new user joins, and someone holds dialog, he should be notified about it.
 	manager.sessions.OnConnected(func(session types.Session) {
-		if activeSession == nil {
+		activeMu.Lock()
+		owner := activeSession
+		activeMu.Unlock()
+		if owner == nil {
 			return
 		}
 
@@ -51,13 +61,16 @@ func (manager *WebSocketManagerCtx) fileChooserDialogEvents() {
 		session.Send(
 			event.FILE_CHOOSER_DIALOG_OPENED,
 			message.SessionID{
-				ID: activeSession.ID(),
+				ID: owner.ID(),
 			})
 	})
 
 	// when user, that holds dialog, disconnects, it should be closed.
 	manager.sessions.OnDisconnected(func(session types.Session) {
-		if activeSession == nil || activeSession != session {
+		activeMu.Lock()
+		isOwner := activeSession != nil && activeSession == session
+		activeMu.Unlock()
+		if !isOwner {
 			return
 		}
 

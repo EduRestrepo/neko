@@ -16,7 +16,7 @@ type dependency struct {
 }
 
 func (a *dependency) findPlugin(name string) (*dependency, bool) {
-	if a == nil {
+	if a == nil || a.plugin == nil {
 		return nil, false
 	}
 
@@ -35,6 +35,10 @@ func (a *dependency) findPlugin(name string) (*dependency, bool) {
 }
 
 func (a *dependency) startPlugin(pm types.PluginManagers) error {
+	if a == nil || a.plugin == nil {
+		return fmt.Errorf("missing required plugin dependency")
+	}
+
 	if a.invoked {
 		return nil
 	}
@@ -121,6 +125,9 @@ func (d *dependiencies) start(pm types.PluginManagers) error {
 
 func (d *dependiencies) forEach(f func(*dependency) error) error {
 	for _, dep := range d.deps {
+		if dep == nil || dep.plugin == nil {
+			continue
+		}
 		if err := f(dep); err != nil {
 			return err
 		}

@@ -51,11 +51,13 @@ type Pipeline interface {
 }
 
 type pipeline struct {
-	id     int
-	logger zerolog.Logger
-	src    string
-	ctx    *C.GstPipelineCtx
-	sample chan types.Sample
+	id          int
+	logger      zerolog.Logger
+	src         string
+	ctx         *C.GstPipelineCtx
+	sample      chan types.Sample
+	done        chan struct{}
+	destroyOnce sync.Once
 }
 
 func CreatePipeline(pipelineStr string) (Pipeline, error) {
@@ -74,6 +76,9 @@ func CreatePipeline(pipelineStr string) (Pipeline, error) {
 		defer C.g_error_free(gstError)
 		return nil, fmt.Errorf("(pipeline error) %s", C.GoString(gstError.message))
 	}
+	if ctx == nil {
+		return nil, fmt.Errorf("(pipeline error) failed to create pipeline context")
+	}
 
 	p := &pipeline{
 		id: int(id),
@@ -84,6 +89,7 @@ func CreatePipeline(pipelineStr string) (Pipeline, error) {
 		src:    pipelineStr,
 		ctx:    ctx,
 		sample: make(chan types.Sample, 4),
+		done:   make(chan struct{}),
 	}
 
 	pipelines[p.id] = p
@@ -121,14 +127,17 @@ func (p *pipeline) Pause() {
 }
 
 func (p *pipeline) Destroy() {
-	C.gstreamer_pipeline_destory(p.ctx)
+	p.destroyOnce.Do(func() {
+		pipelinesLock.Lock()
+		delete(pipelines, p.id)
+		close(p.done)
+		pipelinesLock.Unlock()
 
-	pipelinesLock.Lock()
-	delete(pipelines, p.id)
-	pipelinesLock.Unlock()
+		C.gstreamer_pipeline_destory(p.ctx)
 
-	close(p.sample)
-	C.free(unsafe.Pointer(p.ctx))
+		close(p.sample)
+		C.free(unsafe.Pointer(p.ctx))
+	})
 }
 
 func (p *pipeline) Push(buffer []byte) {
@@ -194,6 +203,7 @@ func CheckPlugins(plugins []string) error {
 		if plugin == nil {
 			return fmt.Errorf("required gstreamer plugin %s not found", pluginstr)
 		}
+		C.gst_object_unref(C.gpointer(plugin))
 	}
 
 	return nil
@@ -217,7 +227,7 @@ func goHandlePipelineBuffer(pipelineID C.int, buf C.gpointer, bufLen C.int, pts 
 	pipelinesLock.Unlock()
 
 	if ok {
-		pipeline.sample <- types.Sample{
+		sample := types.Sample{
 			Data:      C.GoBytes(unsafe.Pointer(buf), bufLen),
 			Length:    int(bufLen),
 			Timestamp: time.Now(),
@@ -225,6 +235,10 @@ func goHandlePipelineBuffer(pipelineID C.int, buf C.gpointer, bufLen C.int, pts 
 			DTS:       time.Duration(dts),
 			Duration:  time.Duration(duration),
 			DeltaUnit: deltaUnit == C.TRUE,
+		}
+		select {
+		case pipeline.sample <- sample:
+		case <-pipeline.done:
 		}
 	} else {
 		log.Warn().

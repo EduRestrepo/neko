@@ -13,15 +13,17 @@ func (manager *SessionManagerCtx) save() {
 		return
 	}
 
-	// serialize sessions
+	// snapshot sessions under lock
+	manager.sessionsMu.Lock()
 	sessions := make([]types.SessionProfile, 0, len(manager.sessions))
 	for _, session := range manager.sessions {
 		sessions = append(sessions, types.SessionProfile{
 			Id:      session.id,
 			Token:   session.token,
-			Profile: session.profile,
+			Profile: session.Profile(),
 		})
 	}
+	manager.sessionsMu.Unlock()
 
 	// convert to json
 	data, err := json.Marshal(sessions)
@@ -30,8 +32,11 @@ func (manager *SessionManagerCtx) save() {
 		return
 	}
 
-	// write to file
-	err = os.WriteFile(manager.config.File, data, 0644)
+	// serialize writes to file with owner-only permissions
+	manager.saveMu.Lock()
+	defer manager.saveMu.Unlock()
+
+	err = os.WriteFile(manager.config.File, data, 0600)
 	if err != nil {
 		manager.logger.Error().Err(err).
 			Str("file", manager.config.File).

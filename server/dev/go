@@ -18,7 +18,7 @@ docker cp neko_server_go:/src/go.sum "../go.sum"
 
 #
 # commit changes to image
-docker commit "neko_server_go" "neko_server"
+docker commit "neko_server_go" "neko_server:src"
 
 #
 # remove contianer
