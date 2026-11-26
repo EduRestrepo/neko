@@ -47,7 +47,7 @@ export default async function createConfig(): Promise<Config> {
           docs: {
             sidebarPath: './sidebars.ts',
             docItemComponent: "@theme/ApiItem", // Derived from docusaurus-theme-openapi
-            editUrl: 'https://github.com/m1k1o/neko/tree/main/webpage/',
+            editUrl: 'https://github.com/m1k1o/neko/tree/master/webpage/',
             lastVersion: 'current',
             versions: {
               current: {
@@ -78,7 +78,7 @@ export default async function createConfig(): Promise<Config> {
     ],
 
     themeConfig: {
-      image: 'img/neko-social-card.jpg',
+      image: 'img/neko-social-card.png',
       navbar: {
         //title: 'n.eko',
         logo: {

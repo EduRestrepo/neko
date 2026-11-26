@@ -108,5 +108,5 @@ The generated `Dockerfile` includes the runtime base only. To add an application
 FROM local/neko
 # Install your application here — follow the upstream docs for non-interactive installation.
 RUN apt-get update && apt-get install -y --no-install-recommends firefox-esr
-COPY apps/firefox/supervisord.conf /etc/supervisord.conf
+COPY apps/firefox/supervisord.conf /etc/neko/supervisord/firefox.conf
 ```

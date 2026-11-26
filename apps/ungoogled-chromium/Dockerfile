@@ -17,10 +17,8 @@ RUN set -eux; apt-get update; \
     mkdir -p /usr/lib/chromium; \
     wget -O - "${SRC_URL}" | tar -xJf- --strip-components=1 -C /usr/lib/chromium; \
     #
-    # make required changes for sandbox mode
-    mv /usr/lib/chromium/chrome_sandbox /usr/lib/chromium/chrome-sandbox; \
-    chown root:root /usr/lib/chromium/chrome-sandbox; \
-    chmod 4755 /usr/lib/chromium/chrome-sandbox; \
+    # remove unused SUID sandbox binary (runs with --no-sandbox)
+    rm -f /usr/lib/chromium/chrome_sandbox /usr/lib/chromium/chrome-sandbox; \
     #
     # install widevine module
     CHROMIUM_DIR="/usr/lib/chromium"; \

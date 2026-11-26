@@ -33,7 +33,7 @@ if [[ ! -z "$REMMINA_URL" ]]; then
   # remmina --set-option window_maximize=1 --update-profile "$profile"
   # remmina --set-option scale=1 --update-profile "$profile"
 
-  echo "Running remmina with URL $REMMINA_URL"
+  echo "Running remmina with protocol $proto for host $host"
   exec remmina -c "$profile"
 fi
 

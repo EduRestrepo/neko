@@ -105,13 +105,15 @@ RUN set -eux; \
         gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
         gstreamer1.0-pulseaudio; \
     #
-    # rename default user with UID $USER_GID to $USERNAME if it exists, else create $USERNAME
-    if id -u $USER_GID &>/dev/null; then \
-        usermod -l $USERNAME -d /home/$USERNAME -m $(getent passwd $USER_GID | cut -d: -f1); \
-        groupmod -n $USERNAME $(getent group $USER_GID | cut -d: -f1); \
+    # rename default user with UID $USER_UID to $USERNAME if it exists, else create $USERNAME
+    if existing_user=$(getent passwd "$USER_UID" | cut -d: -f1) && [ -n "$existing_user" ]; then \
+        usermod -l "$USERNAME" -d "/home/$USERNAME" -m "$existing_user"; \
+        if existing_group=$(getent group "$USER_GID" | cut -d: -f1) && [ -n "$existing_group" ]; then \
+            groupmod -n "$USERNAME" "$existing_group"; \
+        fi; \
     else \
-        groupadd --gid $USER_GID $USERNAME; \
-        useradd --uid $USER_UID --gid $USERNAME --shell /bin/bash --create-home $USERNAME; \
+        groupadd --gid "$USER_GID" "$USERNAME"; \
+        useradd --uid "$USER_UID" --gid "$USERNAME" --shell /bin/bash --create-home "$USERNAME"; \
     fi; \
     adduser $USERNAME audio; \
     adduser $USERNAME video; \

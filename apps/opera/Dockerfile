@@ -29,7 +29,7 @@ RUN set -eux; apt-get update; \
     rm -f /tmp/opera.deb /tmp/fix-ffmpeg-widevine.sh; \
     #
     # clean up
-    apt-get --purge autoremove -y curl jq unzip; \
+    apt-get --purge autoremove -y jq unzip; \
     apt-get clean -y; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 

@@ -1,0 +1,12 @@
+.git
+.github
+.vscode
+apps
+examples
+webpage
+**/node_modules
+*.md
+Dockerfile
+docker-compose.yaml
+neko.code-workspace
+build

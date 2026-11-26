@@ -9,7 +9,11 @@ if [[ -z "$RENDER_GID" ]]; then
   [[ -z "$RENDER_GID" ]] && exit 1
 fi
 
-# note that this could conceivably be a security risk...
+if ! [[ "$RENDER_GID" =~ ^[0-9]+$ ]] || [[ "$RENDER_GID" -eq 0 ]]; then
+  echo "Invalid or privileged RENDER_GID: $RENDER_GID" >&2
+  exit 1
+fi
+
 cnt_group=$(getent group "$RENDER_GID" | cut -d: -f1)
 if [[ -z "$cnt_group" ]]; then
   groupadd -g "$RENDER_GID" nekorender

@@ -9,6 +9,7 @@ RUN set -eux; apt-get update; \
     wget -O /tmp/vivaldi.deb "https://downloads.vivaldi.com/stable/vivaldi-stable_${ARCH}.deb"; \
     apt-get install -y --no-install-recommends wget unzip xz-utils jq openbox; \
     apt install -y --no-install-recommends /tmp/vivaldi.deb; \
+    rm -f /tmp/vivaldi.deb; \
     #
     # install latest version of uBlock Origin and SponsorBlock for YouTube
     EXTENSIONS_DIR="/usr/share/chromium/extensions"; \
@@ -33,7 +34,7 @@ RUN set -eux; apt-get update; \
     fi; \
     #
     # clean up
-    apt-get --purge autoremove -y xz-utils jq; \
+    apt-get --purge autoremove -y unzip xz-utils jq; \
     apt-get clean -y; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 

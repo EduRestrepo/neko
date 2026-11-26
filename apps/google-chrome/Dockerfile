@@ -17,6 +17,7 @@ RUN set -eux; \
     apt-get update; \
     wget -O /tmp/google-chrome.deb "${SRC_URL}"; \
     apt-get install -y --no-install-recommends openbox /tmp/google-chrome.deb; \
+    rm -f /tmp/google-chrome.deb; \
     # Install the ARM64 CDM prepared by the runtime where Chrome discovers it.
     if [ "${ARCH}" = "arm64" ]; then \
         mkdir -p /opt/google/chrome/WidevineCdm; \

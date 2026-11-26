@@ -11,6 +11,7 @@ RUN set -eux; apt-get update; \
     SRC_URL="${API_URL}$(wget -O - "${API_URL}" 2>/dev/null | sed -n 's/.*href="\([^"]*\).*/\1/p' | sort --version-sort | tail -1)"; \
     wget -O /tmp/microsoft-edge.deb "${SRC_URL}"; \
     apt-get install -y --no-install-recommends openbox /tmp/microsoft-edge.deb; \
+    rm -f /tmp/microsoft-edge.deb; \
     #
     # clean up
     apt-get clean -y; \

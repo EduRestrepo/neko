@@ -11,6 +11,9 @@ on:
       - .github/workflows/client_test.yml
       - .github/workflows/npm_publish.yml
 
+permissions:
+  contents: read
+
 jobs:
   check-release-helper:
     name: Check Release Helper
@@ -26,4 +29,3 @@ jobs:
     with:
       # Do not upload artifacts for test builds
       with-artifact: false
-    secrets: inherit

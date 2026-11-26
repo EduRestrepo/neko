@@ -16,7 +16,7 @@ RUN set -eux; apt-get update; \
     rm -f /tmp/tor.tar.xz; \
     #
     # clean up
-    apt-get --purge autoremove -y curl xz-utils; \
+    apt-get --purge autoremove -y xz-utils; \
     apt-get clean -y; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/*;
 

@@ -20,8 +20,10 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -65,25 +67,29 @@ func (d *Dockerfile) Include(ctx BuildContext, alias string) error {
 		return fmt.Errorf("failed to read Dockerfile: %w", err)
 	}
 
-	// count how many FROM lines are in the Dockerfile, we need to know which one is the last one
-	// to replace it with our alias
+	// count how many FROM lines are in the Dockerfile and record local stage aliases
 	fromCount := 0
+	localStages := make(map[string]struct{})
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.HasPrefix(line, "FROM") {
 			fromCount++
+			if parsedFrom, parseErr := ParseFromCommand(line); parseErr == nil && parsedFrom.Alias != "" {
+				localStages[parsedFrom.Alias] = struct{}{}
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("failed to read Dockerfile: %w", err)
 	}
 
-	// new context path relative to the current context path
+	// new context path relative to the current context path (always forward slashes for Docker)
 	newContextPath, err := filepath.Rel(d.ctx.ContextPath, ctx.ContextPath)
 	if err != nil {
 		return fmt.Errorf("failed to get relative path: %w", err)
 	}
+	newContextPath = filepath.ToSlash(newContextPath)
 
 	// use argPrefix to prepend the alias to the ARG variables
 	argPrefix := strings.ToUpper(alias) + "_"
@@ -147,7 +153,7 @@ func (d *Dockerfile) Include(ctx BuildContext, alias string) error {
 			cmd.Image = globalArgs.ReplaceArgPrefix(argPrefix, cmd.Image)
 
 			if nthFrom == fromCount && cmd.Alias != alias {
-				log.Printf("[%s] Replacing alias in %q with %q.\n", ctx, cmd, cmd.Alias)
+				log.Printf("[%s] Replacing alias in %q with %q.\n", ctx, cmd, alias)
 				// if this is the last FROM line, we need to replace with our alias
 				cmd.Alias = alias
 			}
@@ -170,15 +176,17 @@ func (d *Dockerfile) Include(ctx BuildContext, alias string) error {
 				return fmt.Errorf("failed to parse COPY/ADD command: %w", err)
 			}
 
-			if _, ok := cmd.Args["from"]; !ok {
-				// replace the from part with the new context path
-				newFrom := filepath.Join(newContextPath, cmd.From)
-				log.Printf("[%s] Path replace: %s -> %s\n", ctx, cmd.From, newFrom)
-				cmd.From = newFrom
-			} else {
-				// add alias prefix to the --from argument
-				log.Printf("[%s] Found COPY/ADD with --from=%s, adding %q alias prefix.\n", ctx, cmd.Args["from"], aliasPrefix)
-				cmd.Args["from"] = aliasPrefix + cmd.Args["from"]
+			if fromStage, ok := cmd.Args["from"]; !ok {
+				// replace each source path with the new context path (using forward slashes)
+				for i, src := range cmd.Sources {
+					newSrc := filepath.ToSlash(filepath.Join(newContextPath, src))
+					log.Printf("[%s] Path replace: %s -> %s\n", ctx, src, newSrc)
+					cmd.Sources[i] = newSrc
+				}
+			} else if _, isLocal := localStages[fromStage]; isLocal {
+				// only add alias prefix if --from references a stage in this included Dockerfile
+				log.Printf("[%s] Found COPY/ADD with --from=%s, adding %q alias prefix.\n", ctx, fromStage, aliasPrefix)
+				cmd.Args["from"] = aliasPrefix + fromStage
 			}
 
 			d.w.WriteString(cmd.String() + "\n")
@@ -257,11 +265,11 @@ func ProcessDockerfile(ctx BuildContext, outputPath, clientPath string) error {
 				return fmt.Errorf("failed to parse COPY/ADD command: %w", err)
 			}
 
-			// if we are not building the client, take if from the client path
+			// if we are not building the client, take it from the client path
 			if clientPath != "" && cmd.Args["from"] == "client" {
 				log.Printf("[%s] Replacing COPY/ADD --from=client with %q.\n", ctx, clientPath)
 				delete(cmd.Args, "from")
-				cmd.From = clientPath
+				cmd.Sources = []string{filepath.ToSlash(clientPath)}
 				d.w.WriteString(cmd.String() + "\n")
 				continue
 			}
@@ -440,7 +448,7 @@ func (ac ArgCommand) ReplaceArgPrefix(prefix string, val string) string {
 type CopyAddCommand struct {
 	Command string
 	Args    map[string]string
-	From    string
+	Sources []string
 	To      string
 }
 
@@ -454,6 +462,7 @@ func ParseCopyAddCommand(line string) (ca CopyAddCommand, err error) {
 	ca.Command = parts[0]
 
 	ca.Args = make(map[string]string)
+	var positional []string
 	for i := 1; i < len(parts); i++ {
 		if strings.HasPrefix(parts[i], "--") {
 			kv := strings.SplitN(parts[i][2:], "=", 2)
@@ -464,14 +473,14 @@ func ParseCopyAddCommand(line string) (ca CopyAddCommand, err error) {
 			}
 			continue
 		}
-		if ca.From == "" {
-			ca.From = parts[i]
-			continue
-		}
-		if ca.To == "" {
-			ca.To = parts[i]
-			continue
-		}
+		positional = append(positional, parts[i])
+	}
+
+	if len(positional) >= 2 {
+		ca.Sources = positional[:len(positional)-1]
+		ca.To = positional[len(positional)-1]
+	} else if len(positional) == 1 {
+		ca.Sources = positional
 	}
 
 	return
@@ -480,15 +489,16 @@ func ParseCopyAddCommand(line string) (ca CopyAddCommand, err error) {
 func (ca CopyAddCommand) String() string {
 	var sb strings.Builder
 	sb.WriteString(ca.Command + " ")
-	for k, v := range ca.Args {
+	for _, k := range slices.Sorted(maps.Keys(ca.Args)) {
+		v := ca.Args[k]
 		sb.WriteString("--" + k)
 		if v != "" {
 			sb.WriteString("=" + v)
 		}
 		sb.WriteString(" ")
 	}
-	if ca.From != "" {
-		sb.WriteString(ca.From + " ")
+	for _, src := range ca.Sources {
+		sb.WriteString(src + " ")
 	}
 	if ca.To != "" {
 		sb.WriteString(ca.To)

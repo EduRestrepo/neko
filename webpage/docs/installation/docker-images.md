@@ -178,8 +178,8 @@ port=5900
 
 ```bash
 docker run \
-  -v /path/to/default.remmina:/root/.local/share/remmina/default.remmina \
-  -e REMMINA_PROFILE=/root/.local/share/remmina/default.remmina \
+  -v /path/to/default.remmina:/home/neko/.local/share/remmina/default.remmina \
+  -e REMMINA_PROFILE=/home/neko/.local/share/remmina/default.remmina \
   ghcr.io/m1k1o/neko/remmina
 ```
 
