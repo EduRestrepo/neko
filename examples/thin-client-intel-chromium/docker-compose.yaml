@@ -1,0 +1,37 @@
+# Example Docker Compose configuration for a low-power Intel thin client (e.g. HP t430)
+# running Chromium with Intel QuickSync / VA-API hardware encoding and persistent storage.
+#
+# Build images first:
+#   ./build -y -r neko -f intel
+#   ./build -y -r neko -f intel -a chromium
+#
+# Prepare persistent directories on ext4:
+#   sudo mkdir -p /EspacioDockers/neko/chromium-profile /EspacioDockers/neko/chromium-downloads
+#   sudo chown -R 1000:1000 /EspacioDockers/neko
+
+services:
+  neko:
+    image: neko/intel-chromium:latest
+    container_name: neko-chromium
+    restart: unless-stopped
+    shm_size: "1gb"
+    devices:
+      - /dev/dri:/dev/dri
+    ports:
+      - "8080:8080"
+      - "52000:52000/udp"
+      - "52000:52000/tcp"
+    volumes:
+      - /EspacioDockers/neko/chromium-profile:/home/neko/.config/chromium
+      - /EspacioDockers/neko/chromium-downloads:/home/neko/Downloads
+    environment:
+      NEKO_DESKTOP_SCREEN: 1920x1080@30
+      NEKO_WEBRTC_UDPMUX: 52000
+      NEKO_WEBRTC_TCPMUX: 52000
+      NEKO_WEBRTC_ICELITE: "true"
+      NEKO_WEBRTC_NAT1TO1: 172.20.21.101
+      NEKO_MEMBER_MULTIUSER_USER_PASSWORD: neko
+      NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD: admin
+      NEKO_HWENC: vaapi
+      NEKO_CAPTURE_VIDEO_CODEC: h264
+      NEKO_CAPTURE_VIDEO_PIPELINE: "ximagesrc display-name={display} show-pointer=false use-damage=false ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! vah264enc rate-control=cbr bitrate=3500 key-int-max=60 target-usage=7 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,profile=constrained-baseline ! appsink name=appsink"
